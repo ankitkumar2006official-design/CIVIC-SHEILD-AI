@@ -10,9 +10,53 @@
     color: #101B35;
   }
 
+  html.dark,
+  html.dark body {
+    background-color: #0A1224;
+    color: #E2E8F0;
+  }
+
   * {
     border-color: #E2E8F0;
   }
+
+  html.dark * {
+    border-color: #1E293B;
+  }
+}
+
+html.dark .bg-white {
+  background-color: #111C34;
+}
+
+html.dark .bg-canvas {
+  background-color: #0A1224;
+}
+
+html.dark .text-navy-800 {
+  color: #F1F5F9;
+}
+
+html.dark .text-slate-600,
+html.dark .text-slate-700 {
+  color: #CBD5E1;
+}
+
+html.dark .text-slate-500 {
+  color: #94A3B8;
+}
+
+html.dark .bg-slate-50,
+html.dark .bg-slate-100 {
+  background-color: #0F1A31;
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea {
+  background-color: #0B1528;
+  color: #F1F5F9;
+  border-color: #334155;
 }
 
 /* Leaflet map layering & clean popups */

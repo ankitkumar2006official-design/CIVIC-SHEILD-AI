@@ -45,6 +45,7 @@ export const AdminDashboard = () => {
   const [stats, setStats] = useState(null);
   const [recentIncidents, setRecentIncidents] = useState([]);
   const [mapIncidents, setMapIncidents] = useState([]);
+  const [facilities, setFacilities] = useState([]);
   const [analytics, setAnalytics] = useState({ bySeverity: [], byCategory: [], byStatus: [] });
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
@@ -53,15 +54,17 @@ export const AdminDashboard = () => {
   const load = useCallback(async () => {
     try {
       const qs = `?includeDemo=${includeDemo}`;
-      const [dash, incRes, anRes] = await Promise.all([
+      const [dash, incRes, anRes, facRes] = await Promise.all([
         api.get(`/admin/dashboard${qs}`),
         api.get(`/admin/incidents${qs}&limit=100`),
         api.get(`/admin/analytics${qs}`),
+        api.get(`/facilities${qs}`).catch(() => ({ data: { facilities: [] } })),
       ]);
       setStats(dash.data.stats);
       setRecentIncidents(dash.data.recentIncidents || []);
       setMapIncidents(incRes.data.incidents || []);
       setAnalytics(anRes.data.analytics || { bySeverity: [], byCategory: [], byStatus: [] });
+      setFacilities(facRes.data.facilities || []);
     } catch (err) {
       toast.error(getErrorMessage(err, 'Failed to load command centre data.'));
     } finally {
@@ -153,6 +156,7 @@ export const AdminDashboard = () => {
           <div className="xl:col-span-8">
             <IncidentMap
               incidents={mapIncidents}
+              facilities={facilities}
               height="440px"
               showFilters
               allowUnverifiedToggle

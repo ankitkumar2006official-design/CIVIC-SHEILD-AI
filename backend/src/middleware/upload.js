@@ -44,11 +44,46 @@ const fileFilter = (_req, file, cb) => {
   }
 };
 
+const ALLOWED_VIDEO_MIME = new Set(['video/mp4', 'video/webm']);
+const ALLOWED_VIDEO_EXT = new Set(['.mp4', '.webm']);
+
+const mediaFilter = (_req, file, cb) => {
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (
+    (ALLOWED_MIME.has(file.mimetype) && ALLOWED_EXT.has(ext)) ||
+    (ALLOWED_VIDEO_MIME.has(file.mimetype) && ALLOWED_VIDEO_EXT.has(ext))
+  ) {
+    cb(null, true);
+  } else {
+    const err = new Error('Only JPEG, PNG, WebP images and MP4/WebM videos are permitted.');
+    err.statusCode = 400;
+    cb(err, false);
+  }
+};
+
 export const uploadIncidentImages = multer({
   storage,
   fileFilter,
   limits: {
-    fileSize: 5 * 1024 * 1024, // 5 MB per file
+    fileSize: 5 * 1024 * 1024, // 5 MB per photo
     files: 4,
+  },
+});
+
+export const uploadIncidentMedia = multer({
+  storage,
+  fileFilter: mediaFilter,
+  limits: {
+    fileSize: 15 * 1024 * 1024, // 15 MB max (supports short video clip)
+    files: 5,
+  },
+});
+
+export const uploadProfileAvatar = multer({
+  storage,
+  fileFilter,
+  limits: {
+    fileSize: 2 * 1024 * 1024,
+    files: 1,
   },
 });

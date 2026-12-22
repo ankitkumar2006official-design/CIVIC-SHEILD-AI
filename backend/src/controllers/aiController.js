@@ -87,6 +87,8 @@ export const adminAssistant = async (req, res, next) => {
       todayIncidents,
       awaitingVerification,
       topAreasAgg,
+      topCategoriesAgg,
+      suspiciousCount,
     ] = await Promise.all([
       Incident.countDocuments(scopeFilter),
       Incident.countDocuments({ isDemo: true }),
@@ -118,6 +120,13 @@ export const adminAssistant = async (req, res, next) => {
         { $limit: 6 },
         { $project: { _id: 0, area: '$_id', count: 1 } },
       ]),
+      Incident.aggregate([
+        { $match: scopeFilter },
+        { $group: { _id: '$category', count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+        { $project: { _id: 0, category: '$_id', count: 1 } },
+      ]),
+      Incident.countDocuments({ ...scopeFilter, 'suspiciousFlags.0': { $exists: true } }),
     ]);
 
     const contextData = {
@@ -138,6 +147,8 @@ export const adminAssistant = async (req, res, next) => {
       todayIncidents,
       awaitingVerification,
       topAreas: topAreasAgg,
+      topHazards: topCategoriesAgg,
+      flaggedForReviewCount: suspiciousCount,
     };
 
     const result = await answerAdminAssistantQuestion({ question, contextData });

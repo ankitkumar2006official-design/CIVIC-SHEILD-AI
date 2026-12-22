@@ -1,11 +1,30 @@
 export const INCIDENT_CATEGORIES = [
   'Flood',
   'Fire',
+  'Road accident',
   'Road blockage',
   'Medical emergency',
   'Infrastructure damage',
   'Fallen tree',
   'Other',
+];
+
+export const FACILITY_CATEGORIES = [
+  'Hospital',
+  'Ambulance',
+  'Fire station',
+  'Police station',
+  'Shelter',
+  'Blood bank',
+  'NGO',
+  'Community centre',
+];
+
+export const OFFICIAL_HELPLINES = [
+  { label: 'National Emergency', number: '112', desc: 'All-in-one emergency helpline (India)' },
+  { label: 'Fire Service', number: '101', desc: 'Official fire & smoke response' },
+  { label: 'Ambulance / Medical', number: '108', desc: 'Official emergency medical transport' },
+  { label: 'Police', number: '100', desc: 'Law enforcement & immediate safety' },
 ];
 
 export const SEVERITY_LEVELS = ['Critical', 'High', 'Medium', 'Low'];

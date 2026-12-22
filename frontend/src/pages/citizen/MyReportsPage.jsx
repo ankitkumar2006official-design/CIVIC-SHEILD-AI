@@ -99,7 +99,14 @@ export const MyReportsPage = () => {
         )}
       </Card>
 
-      <IncidentDetailModal incident={selected} onClose={() => setSelected(null)} />
+      <IncidentDetailModal
+        incident={selected}
+        onClose={() => setSelected(null)}
+        onRefresh={(updated) => {
+          setSelected(updated);
+          setReports((prev) => prev.map((r) => (r._id === updated._id ? updated : r)));
+        }}
+      />
     </Layout>
   );
 };

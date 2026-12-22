@@ -4,6 +4,7 @@ import { Incident } from '../models/Incident.js';
 import { Assignment } from '../models/Assignment.js';
 import { Notification } from '../models/Notification.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { EmergencyFacility } from '../models/EmergencyFacility.js';
 
 export const DEMO_ACCOUNTS = [
   {
@@ -510,6 +511,59 @@ export const seedDemoData = async ({ reset = false } = {}) => {
 
   const totalDemoIncidents = await Incident.countDocuments({ isDemo: true });
   const totalDemoAssignments = await Assignment.countDocuments({ isDemo: true });
+
+  // Seed simulated emergency facilities idempotently for GIS map demo layer
+  const sampleFacilities = [
+    {
+      name: '[SIMULATED] Central Community Shelter A',
+      category: 'Shelter',
+      address: 'Civic Hall Road, Sector 12 (Simulated)',
+      city: 'New Delhi (Simulated)',
+      phone: 'Use official helpline 112',
+      operatingHours: 'Simulated 24x7',
+      notes: 'Demonstration record only — not a live operational shelter.',
+      coordinates: { type: 'Point', coordinates: [77.2135, 28.6182] },
+      verificationStatus: 'Verified',
+      verifiedBy: admin._id,
+      verifiedAt: new Date(),
+      isDemo: true,
+    },
+    {
+      name: '[SIMULATED] Metro Relief & Assistance Hub',
+      category: 'Community centre',
+      address: 'Park Avenue West (Simulated)',
+      city: 'New Delhi (Simulated)',
+      phone: 'Use official helpline 112',
+      operatingHours: 'Simulated 08:00–20:00',
+      notes: 'Demonstration record only — not a live operational facility.',
+      coordinates: { type: 'Point', coordinates: [77.2012, 28.6094] },
+      verificationStatus: 'Verified',
+      verifiedBy: admin._id,
+      verifiedAt: new Date(),
+      isDemo: true,
+    },
+    {
+      name: '[SIMULATED] East Zone Medical Aid Post',
+      category: 'Hospital',
+      address: 'Ring Junction East (Simulated)',
+      city: 'New Delhi (Simulated)',
+      phone: 'Official ambulance: 108 / 112',
+      operatingHours: 'Simulated 24x7',
+      notes: 'Demonstration record only — contact official 108 / 112 for real emergencies.',
+      coordinates: { type: 'Point', coordinates: [77.231, 28.622] },
+      verificationStatus: 'Verified',
+      verifiedBy: admin._id,
+      verifiedAt: new Date(),
+      isDemo: true,
+    },
+  ];
+
+  for (const fac of sampleFacilities) {
+    const exists = await EmergencyFacility.findOne({ name: fac.name, isDemo: true });
+    if (!exists) {
+      await EmergencyFacility.create(fac);
+    }
+  }
 
   return {
     seeded: createdIncidents > 0 || createdAssignments > 0,

@@ -24,7 +24,15 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['citizen', 'volunteer', 'admin'],
+      enum: [
+        'citizen',
+        'volunteer',
+        'verifier',
+        'responder',
+        'department_admin',
+        'admin',
+        'super_admin',
+      ],
       default: 'citizen',
       index: true,
     },
@@ -62,6 +70,26 @@ const userSchema = new mongoose.Schema(
       enum: ['available', 'busy', 'offline'],
       default: 'available',
     },
+    savedLocations: {
+      type: [
+        {
+          label: { type: String, required: true, trim: true, maxlength: 80 },
+          address: { type: String, default: '', trim: true, maxlength: 240 },
+          latitude: { type: Number, min: -90, max: 90, required: true },
+          longitude: { type: Number, min: -180, max: 180, required: true },
+        },
+      ],
+      default: [],
+    },
+    notificationPreferences: {
+      inApp: { type: Boolean, default: true },
+      browserPush: { type: Boolean, default: false },
+      emailAlerts: { type: Boolean, default: false },
+    },
+    passwordChangedAt: {
+      type: Date,
+      default: null,
+    },
     isDemo: {
       type: Boolean,
       default: false,
@@ -88,6 +116,12 @@ userSchema.methods.toSafeJSON = function () {
     location: this.location,
     skills: this.skills,
     availability: this.availability,
+    savedLocations: this.savedLocations || [],
+    notificationPreferences: this.notificationPreferences || {
+      inApp: true,
+      browserPush: false,
+      emailAlerts: false,
+    },
     isDemo: this.isDemo,
     isActive: this.isActive,
     createdAt: this.createdAt,

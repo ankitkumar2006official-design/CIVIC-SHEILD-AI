@@ -10,15 +10,18 @@ CivicShield AI is an end-to-end, AI-powered hyperlocal emergency intelligence an
 ## Core Features
 
 - **Three Role-Based Portals:** Citizen, Volunteer, and Administrator dashboards secured with JWT, bcrypt hashing, Zod validation, and strict RBAC (users cannot self-assign `admin`).
-- **AI Intelligence Engine (Groq API + Transparent Fallback):**
-  - Structured JSON incident classification (`category`, `severity`, `confidence`, `summary`, `translatedSummary`, `detectedLanguage`, `assistanceRequired`, `keywords`, `requiresHumanVerification`).
-  - Honest rule-based fallback (`provider: "fallback_rules"`) when `GROQ_API_KEY` is unavailable or unreachable.
-  - Multilingual **English & Hindi** support preserving original reports verbatim.
-  - Intelligent **duplicate detection** combining MongoDB `2dsphere` geospatial proximity, category, submission timing, text similarity, and optional Groq comparison (links reports for admin review — never deletes).
-  - **AI Admin Assistant** grounded strictly in live MongoDB snapshots (never fabricates statistics).
-- **Interactive Emergency Map (Leaflet + OpenStreetMap):**
-  - Marker clustering (`leaflet.markercluster`), severity colors (`Critical`: Red, `High`: Orange, `Medium`: Yellow, `Low`: Blue), dashed borders for unverified reports, filters by category/severity/verification/date, and permission-based user GPS.
-- **Admin Command Centre:** Live KPIs, incident verification/rejection with reason, severity override (marking `admin_verified`), status lifecycle, volunteer assignment, analytics charts (Recharts), user management, notification broadcasts, and immutable audit logs.
+- **Advanced AI Intelligence Engine (Groq `openai/gpt-oss-120b` + Transparent Fallback):**
+  - Multilingual **English, Hindi, and Hinglish** classification (`Road accident` added), severity rationale (`explanation`), `missingInfo`, `verificationPriority`, and `recommendedSkills`.
+  - Honest **Image Intelligence** disclosure (`visionSupported: false` when a text-only model is configured — never fabricates vision analysis).
+  - Intelligent **duplicate detection** (geospatial `$near` + category + timing + token + Groq cross-lingual comparison) and neutral **suspicious/review flag detection** (never deletes or accuses users of fraud).
+  - **AI Admin Copilot** grounded strictly in live MongoDB snapshots.
+- **Upgraded Citizen Portal & Emergency SOS:** Dark/light theme, collapsible sidebar + breadcrumbs, voice reporting (`en-IN` / `hi-IN` Web Speech API), photo & optional MP4/WebM video uploads, incident timeline, additional evidence submission, downloadable report, avatar upload, password change, saved locations, notification preferences, and consent-gated **SOS page** with official helplines (`112`, `101`, `108`, `100`).
+- **Advanced GIS Hazard Map:** Fullscreen mode, map/list view toggle, density heatmap layer toggle, verified facilities layer toggle, search, category/severity/verification/date filters, clustering, and permission-based GPS.
+- **Resource Directory, Live Weather & Analytics Export:**
+  - `/facilities` Emergency Resource Directory with admin verification workflow.
+  - `/weather` Live **Open-Meteo** weather observations, 3-day precipitation forecast, and model-generated rainfall risk indicator.
+  - `/admin/analytics` Verification rate, average resolution time from stored timestamps, 7-day trend, and formula-safe **CSV export**.
+  - Intelligent volunteer assignment recommendations scored by availability, skill match, and workload (requires admin confirmation).
 - **Volunteer Coordination:** Availability & skills profile, assignment requests with explicit safety warnings, accept/decline/in-progress/complete workflow, and history.
 - **Real-Time Notifications:** Authenticated Socket.IO rooms persisted in MongoDB.
 - **Hackathon Demo Mode:** Clearly labelled simulated incidents (`isDemo: true`), English + Hindi linked duplicate pair, seeded accounts, and one-click admin reset.

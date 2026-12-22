@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 export const INCIDENT_CATEGORIES = [
   'Flood',
   'Fire',
+  'Road accident',
   'Road blockage',
   'Medical emergency',
   'Infrastructure damage',
@@ -66,7 +67,7 @@ const incidentSchema = new mongoose.Schema(
     },
     language: {
       type: String,
-      enum: ['en', 'hi', 'mixed', 'unknown'],
+      enum: ['en', 'hi', 'hinglish', 'mixed', 'unknown'],
       default: 'unknown',
     },
     category: {
@@ -120,6 +121,15 @@ const incidentSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    videoUrls: {
+      type: [String],
+      default: [],
+    },
+    isSos: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     // Active severity shown across dashboards (starts from AI preliminary severity, overridable by admin)
     severity: {
       type: String,
@@ -142,6 +152,16 @@ const incidentSchema = new mongoose.Schema(
       detectedLanguage: { type: String, default: 'en' },
       assistanceRequired: { type: [String], default: [] },
       keywords: { type: [String], default: [] },
+      explanation: { type: String, default: '' },
+      missingInfo: { type: [String], default: [] },
+      verificationPriority: {
+        type: String,
+        enum: ['Urgent', 'High', 'Standard', 'Low'],
+        default: 'Standard',
+      },
+      recommendedSkills: { type: [String], default: [] },
+      visionSupported: { type: Boolean, default: false },
+      visionNote: { type: String, default: '' },
       requiresHumanVerification: { type: Boolean, default: true },
       provider: {
         type: String,
@@ -217,6 +237,44 @@ const incidentSchema = new mongoose.Schema(
     relatedReports: {
       type: [relatedReportSchema],
       default: [],
+    },
+    suspiciousFlags: {
+      type: [
+        {
+          code: { type: String, required: true },
+          message: { type: String, required: true },
+          severity: { type: String, enum: ['info', 'review'], default: 'review' },
+          flaggedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+    timeline: {
+      type: [
+        {
+          event: { type: String, required: true },
+          detail: { type: String, default: '' },
+          actorName: { type: String, default: 'System' },
+          actorRole: { type: String, default: 'system' },
+          createdAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+    evidenceSubmissions: {
+      type: [
+        {
+          note: { type: String, default: '' },
+          imageUrls: { type: [String], default: [] },
+          submittedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+          submittedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+    resolvedAt: {
+      type: Date,
+      default: null,
     },
     isDemo: {
       type: Boolean,

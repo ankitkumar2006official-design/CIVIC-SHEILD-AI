@@ -6,28 +6,31 @@ import { api } from '../../lib/api';
 
 export const NearbyIncidentsPage = () => {
   const [incidents, setIncidents] = useState([]);
+  const [facilities, setFacilities] = useState([]);
   const [selected, setSelected] = useState(null);
 
   useEffect(() => {
-    api
-      .get('/incidents/public')
-      .then((res) => setIncidents(res.data.incidents || []))
-      .catch(() => {});
+    Promise.all([
+      api.get('/incidents/public'),
+      api.get('/facilities').catch(() => ({ data: { facilities: [] } })),
+    ]).then(([incRes, facRes]) => {
+      setIncidents(incRes.data.incidents || []);
+      setFacilities(facRes.data.facilities || []);
+    });
   }, []);
 
   return (
     <Layout
-      title="Nearby Verified Incidents"
-      subtitle="Only administrator-verified reports with actual stored coordinates are displayed."
+      title="GIS Hazard Map"
+      subtitle="Only administrator-verified reports & facilities with actual stored coordinates are displayed."
     >
-      <div className="space-y-4">
-        <IncidentMap
-          incidents={incidents}
-          height="540px"
-          showFilters
-          onSelectIncident={(inc) => setSelected(inc)}
-        />
-      </div>
+      <IncidentMap
+        incidents={incidents}
+        facilities={facilities}
+        height="540px"
+        showFilters
+        onSelectIncident={(inc) => setSelected(inc)}
+      />
       <IncidentDetailModal incident={selected} onClose={() => setSelected(null)} />
     </Layout>
   );

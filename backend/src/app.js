@@ -16,6 +16,8 @@ import adminRoutes from './routes/adminRoutes.js';
 import volunteerRoutes from './routes/volunteerRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import demoRoutes from './routes/demoRoutes.js';
+import facilityRoutes from './routes/facilityRoutes.js';
+import weatherRoutes from './routes/weatherRoutes.js';
 
 const app = express();
 
@@ -93,6 +95,8 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/volunteer', volunteerRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/demo', demoRoutes);
+app.use('/api/facilities', facilityRoutes);
+app.use('/api/weather', weatherRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

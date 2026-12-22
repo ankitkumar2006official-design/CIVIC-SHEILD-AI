@@ -36,6 +36,7 @@ export const AdminIncidentsPage = () => {
   const [assignVolId, setAssignVolId] = useState('');
   const [assignTask, setAssignTask] = useState('Safe Community Support & Situation Assessment');
   const [assignNotes, setAssignNotes] = useState('');
+  const [recommendations, setRecommendations] = useState([]);
   const [acting, setActing] = useState(false);
 
   const load = useCallback(async () => {
@@ -80,6 +81,17 @@ export const AdminIncidentsPage = () => {
         });
     }
   }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (!selected?._id) {
+      setRecommendations([]);
+      return;
+    }
+    api
+      .get(`/admin/incidents/${selected._id}/recommendations`)
+      .then((res) => setRecommendations(res.data.recommendations || []))
+      .catch(() => setRecommendations([]));
+  }, [selected?._id]);
 
   const refreshSelected = async (id) => {
     try {
@@ -374,6 +386,21 @@ export const AdminIncidentsPage = () => {
                 <p className="text-[11px] font-bold uppercase tracking-wide text-navy-800 flex items-center gap-1.5">
                   <UserPlus className="w-3.5 h-3.5 text-teal-600" /> Assign Community Volunteer (Non-Hazardous Tasks Only)
                 </p>
+                {recommendations.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pb-1">
+                    {recommendations.slice(0, 3).map((rec) => (
+                      <button
+                        key={rec.volunteer.id}
+                        type="button"
+                        onClick={() => setAssignVolId(rec.volunteer.id)}
+                        className="text-[10px] rounded-full px-2 py-0.5 border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100"
+                        title={rec.reasons.join(' • ')}
+                      >
+                        Suggested: {rec.volunteer.name} ({rec.score} pts)
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <select
                     value={assignVolId}

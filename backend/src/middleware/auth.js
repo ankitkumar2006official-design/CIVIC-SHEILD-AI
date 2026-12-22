@@ -56,8 +56,22 @@ export const protect = async (req, res, next) => {
   }
 };
 
+export const ADMIN_ROLES = new Set(['admin', 'super_admin', 'department_admin']);
+export const VERIFIER_ROLES = new Set(['admin', 'super_admin', 'department_admin', 'verifier']);
+export const RESPONDER_ROLES = new Set(['volunteer', 'responder']);
+
+export const isAdminRole = (role) => ADMIN_ROLES.has(role);
+
 export const authorize = (...roles) => (req, res, next) => {
-  if (!req.user || !roles.includes(req.user.role)) {
+  if (!req.user) {
+    return res.status(401).json({ success: false, message: 'Authentication required.' });
+  }
+  const userRole = req.user.role;
+  const allowed =
+    roles.includes(userRole) ||
+    (roles.includes('admin') && ADMIN_ROLES.has(userRole)) ||
+    (roles.includes('volunteer') && RESPONDER_ROLES.has(userRole));
+  if (!allowed) {
     return res.status(403).json({
       success: false,
       message: 'Access denied. You do not have permission for this action.',

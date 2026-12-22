@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Sparkles,
   ShieldCheck,
@@ -7,17 +7,88 @@ import {
   GitCompareArrows,
   Languages,
   AlertTriangle,
+  Printer,
+  Upload,
+  Flag,
+  History,
 } from 'lucide-react';
 import { Modal } from './ui/Card';
+import { Button } from './ui/Button';
 import { SeverityBadge, VerificationBadge, StatusBadge, DemoTag } from './ui/Badge';
 import { formatDateTime, formatCoords } from '../lib/formatters';
-import { resolveMediaUrl } from '../lib/api';
+import { api, resolveMediaUrl, getErrorMessage } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 
-export const IncidentDetailModal = ({ incident, onClose, footer }) => {
+export const IncidentDetailModal = ({ incident, onClose, onRefresh, footer }) => {
+  const { user } = useAuth();
+  const toast = useToast();
+  const [evNote, setEvNote] = useState('');
+  const [evFiles, setEvFiles] = useState([]);
+  const [uploadingEv, setUploadingEv] = useState(false);
+
   if (!incident) return null;
 
   const coords = formatCoords(incident.coordinates);
   const ai = incident.aiAnalysis || {};
+  const canSubmitEvidence =
+    user &&
+    (user.id === (incident.reportedBy?._id || incident.reportedBy) ||
+      ['admin', 'super_admin', 'department_admin'].includes(user.role));
+
+  const submitEvidence = async (e) => {
+    e.preventDefault();
+    if (!evNote.trim() && !evFiles.length) return;
+    setUploadingEv(true);
+    try {
+      const fd = new FormData();
+      fd.append('note', evNote.trim());
+      evFiles.forEach((f) => fd.append('images', f));
+      const { data } = await api.post(`/incidents/${incident._id}/evidence`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      toast.success('Additional evidence submitted.');
+      setEvNote('');
+      setEvFiles([]);
+      onRefresh?.(data.incident);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setUploadingEv(false);
+    }
+  };
+
+  const downloadSummary = () => {
+    const text = [
+      `CIVICSHIELD AI — INCIDENT REPORT`,
+      `Report ID: ${incident.reportId}`,
+      `Title: ${incident.title}`,
+      `Category: ${incident.category}`,
+      `Severity: ${incident.severity} (${incident.severitySource})`,
+      `Verification: ${incident.verificationStatus}`,
+      `Status: ${incident.incidentStatus}`,
+      `Submitted: ${formatDateTime(incident.createdAt)}`,
+      `Address: ${incident.address || 'Not provided'}`,
+      `GPS Coordinates: ${coords || 'Not provided'}`,
+      `Simulated Demo: ${incident.isDemo ? 'YES' : 'NO'}`,
+      ``,
+      `ORIGINAL DESCRIPTION:`,
+      incident.description,
+      ``,
+      `AI PRELIMINARY ASSESSMENT (${ai.provider || 'unavailable'}):`,
+      ai.summary || incident.aiSummary || 'None',
+      ai.translatedSummary ? `Translated Summary: ${ai.translatedSummary}` : '',
+      ``,
+      `DISCLAIMER: AI assessments are preliminary and not a verified emergency dispatch confirmation.`,
+    ].join('\n');
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${incident.reportId}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <Modal
@@ -28,12 +99,22 @@ export const IncidentDetailModal = ({ incident, onClose, footer }) => {
       maxWidth="max-w-3xl"
     >
       <div className="space-y-5">
-        {/* Status Bar */}
-        <div className="flex flex-wrap items-center gap-2">
-          <SeverityBadge severity={incident.severity} source={incident.severitySource} />
-          <VerificationBadge status={incident.verificationStatus} />
-          <StatusBadge status={incident.incidentStatus} />
-          {incident.isDemo && <DemoTag />}
+        {/* Status Bar + Download */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <SeverityBadge severity={incident.severity} source={incident.severitySource} />
+            <VerificationBadge status={incident.verificationStatus} />
+            <StatusBadge status={incident.incidentStatus} />
+            {incident.isSos && (
+              <span className="inline-flex items-center rounded px-2 py-0.5 text-[10px] font-bold uppercase bg-emergency-600 text-white">
+                SOS
+              </span>
+            )}
+            {incident.isDemo && <DemoTag />}
+          </div>
+          <Button size="sm" variant="secondary" onClick={downloadSummary}>
+            <Printer className="w-3.5 h-3.5" /> Download Report
+          </Button>
         </div>
 
         {/* Citizen Report Original */}
@@ -48,9 +129,7 @@ export const IncidentDetailModal = ({ incident, onClose, footer }) => {
           <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600">
             <div className="flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="truncate">
-                {incident.address || 'No manual address provided'}
-              </span>
+              <span className="truncate">{incident.address || 'No manual address provided'}</span>
             </div>
             <div className="flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -81,19 +160,30 @@ export const IncidentDetailModal = ({ incident, onClose, footer }) => {
               ))}
             </div>
           )}
+
+          {incident.videoUrls?.length > 0 && (
+            <div className="mt-3 space-y-2">
+              {incident.videoUrls.map((url, idx) => (
+                <video
+                  key={idx}
+                  src={resolveMediaUrl(url)}
+                  controls
+                  className="w-full max-h-56 rounded-lg border border-slate-200 bg-black"
+                />
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Clear Separation: AI Preliminary Assessment */}
-        <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        {/* AI Preliminary Assessment */}
+        <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-teal-700">
               <Sparkles className="w-3.5 h-3.5" />
               AI Preliminary Assessment (Unverified)
             </div>
             <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-white border border-teal-200 text-teal-700">
-              {ai.provider === 'groq'
-                ? `Groq (${ai.model || 'LLM'})`
-                : 'Rule-based fallback'}
+              {ai.provider === 'groq' ? `Groq (${ai.model || 'LLM'})` : 'Rule-based fallback'}
             </span>
           </div>
 
@@ -101,26 +191,32 @@ export const IncidentDetailModal = ({ incident, onClose, footer }) => {
             {ai.summary || incident.aiSummary || 'No AI summary generated.'}
           </p>
 
+          {ai.explanation && (
+            <p className="text-xs text-slate-600">
+              <strong>Severity rationale:</strong> {ai.explanation}
+            </p>
+          )}
+
           {ai.translatedSummary && (
-            <div className="mt-2.5 flex items-start gap-2 rounded-lg bg-white border border-teal-100 p-2.5 text-xs text-slate-700">
+            <div className="flex items-start gap-2 rounded-lg bg-white border border-teal-100 p-2.5 text-xs text-slate-700">
               <Languages className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
               <div>
                 <span className="font-semibold text-navy-800">
-                  Multilingual Summary ({ai.detectedLanguage}):
+                  Normalized Summary ({ai.detectedLanguage}):
                 </span>{' '}
                 {ai.translatedSummary}
               </div>
             </div>
           )}
 
-          <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div className="bg-white rounded-lg p-2 border border-teal-100">
               <p className="text-[10px] text-slate-500">AI Category</p>
               <p className="font-semibold text-navy-800">{ai.category || '—'}</p>
             </div>
             <div className="bg-white rounded-lg p-2 border border-teal-100">
-              <p className="text-[10px] text-slate-500">AI Severity</p>
-              <p className="font-semibold text-navy-800">{ai.severity || '—'}</p>
+              <p className="text-[10px] text-slate-500">Verification Priority</p>
+              <p className="font-semibold text-navy-800">{ai.verificationPriority || 'Standard'}</p>
             </div>
             <div className="bg-white rounded-lg p-2 border border-teal-100">
               <p className="text-[10px] text-slate-500">Classifier Confidence</p>
@@ -136,29 +232,46 @@ export const IncidentDetailModal = ({ incident, onClose, footer }) => {
             </div>
           </div>
 
-          {ai.assistanceRequired?.length > 0 && (
-            <div className="mt-3">
-              <p className="text-[11px] font-semibold text-slate-600 mb-1.5">
-                Suggested Assessment Needs:
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {ai.assistanceRequired.map((item, i) => (
-                  <span
-                    key={i}
-                    className="text-[11px] bg-white border border-slate-200 rounded-md px-2 py-0.5 text-slate-700"
-                  >
-                    {item}
-                  </span>
-                ))}
-              </div>
+          {ai.recommendedSkills?.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-semibold text-slate-600">Suggested volunteer skills:</span>
+              {ai.recommendedSkills.map((sk) => (
+                <span key={sk} className="bg-white border border-teal-200 rounded px-2 py-0.5 text-teal-800">
+                  {sk}
+                </span>
+              ))}
             </div>
           )}
 
-          <p className="mt-3 text-[11px] text-teal-800 flex items-start gap-1.5">
+          {ai.missingInfo?.length > 0 && (
+            <div className="text-[11px] text-slate-600">
+              <strong>Helpful details to verify:</strong> {ai.missingInfo.join(' • ')}
+            </div>
+          )}
+
+          {ai.visionNote && (
+            <p className="text-[11px] text-slate-500 italic">{ai.visionNote}</p>
+          )}
+
+          <p className="text-[11px] text-teal-800 flex items-start gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-            Confidence reflects text-classification certainty, NOT real-world emergency severity. Emergency services are NOT dispatched automatically.
+            Confidence reflects text-classification certainty, NOT real-world severity. Emergency services are NOT dispatched automatically.
           </p>
         </div>
+
+        {/* Review Flags (Neutral, non-accusatory) */}
+        {incident.suspiciousFlags?.length > 0 && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-2">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-900">
+              <Flag className="w-3.5 h-3.5" /> Automated Review Flags (Human Verification Needed)
+            </div>
+            <ul className="space-y-1 text-xs text-amber-900 list-disc list-inside">
+              {incident.suspiciousFlags.map((fl, idx) => (
+                <li key={idx}>{fl.message}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* Linked Duplicate Candidates */}
         {incident.relatedReports?.length > 0 && (
@@ -167,9 +280,6 @@ export const IncidentDetailModal = ({ incident, onClose, footer }) => {
               <GitCompareArrows className="w-3.5 h-3.5" />
               Potentially Related / Duplicate Reports ({incident.relatedReports.length})
             </div>
-            <p className="text-[11px] text-amber-700 mb-2">
-              Reports are never deleted automatically. Review linked items below before verifying.
-            </p>
             <div className="space-y-2">
               {incident.relatedReports.map((rel, i) => (
                 <div
@@ -180,18 +290,61 @@ export const IncidentDetailModal = ({ incident, onClose, footer }) => {
                     <span className="font-mono font-bold text-navy-800">{rel.reportId}</span>
                     <span className="text-slate-600 ml-2">{rel.reason}</span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {rel.distanceMeters != null && (
-                      <span className="text-slate-500">{rel.distanceMeters}m away</span>
-                    )}
-                    <span className="font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
-                      {Math.round(rel.similarityScore * 100)}% match
-                    </span>
-                  </div>
+                  <span className="font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                    {Math.round(rel.similarityScore * 100)}% match
+                  </span>
                 </div>
               ))}
             </div>
           </div>
+        )}
+
+        {/* Incident Timeline */}
+        {incident.timeline?.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-navy-800 mb-3">
+              <History className="w-3.5 h-3.5 text-teal-600" /> Incident Timeline
+            </div>
+            <ol className="space-y-2.5 border-l-2 border-slate-200 pl-3.5">
+              {incident.timeline.map((t, idx) => (
+                <li key={idx} className="text-xs relative">
+                  <span className="w-2 h-2 rounded-full bg-teal-500 absolute -left-[19px] top-1" />
+                  <p className="font-semibold text-navy-800">{t.event}</p>
+                  {t.detail && <p className="text-slate-600">{t.detail}</p>}
+                  <p className="text-[10px] text-slate-400">
+                    {t.actorName} ({t.actorRole}) • {formatDateTime(t.createdAt)}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        {/* Additional Evidence Upload */}
+        {canSubmitEvidence && (
+          <form onSubmit={submitEvidence} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+            <p className="text-xs font-bold text-navy-800 flex items-center gap-1.5">
+              <Upload className="w-3.5 h-3.5 text-teal-600" /> Submit Additional Evidence
+            </p>
+            <input
+              value={evNote}
+              onChange={(e) => setEvNote(e.target.value)}
+              placeholder="Add updated observation or landmark detail…"
+              className="w-full text-xs rounded-lg border border-slate-300 bg-white px-3 py-2"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                onChange={(e) => setEvFiles(Array.from(e.target.files || []).slice(0, 4))}
+                className="text-xs text-slate-600"
+              />
+              <Button type="submit" size="sm" variant="teal" loading={uploadingEv}>
+                Attach Update
+              </Button>
+            </div>
+          </form>
         )}
 
         {/* Verification & Admin Notes */}

@@ -7,9 +7,10 @@ import {
   getNearbyIncidents,
   getIncidentById,
   updateIncidentStatus,
+  addAdditionalEvidence,
 } from '../controllers/incidentController.js';
 import { protect, authorize } from '../middleware/auth.js';
-import { uploadIncidentImages } from '../middleware/upload.js';
+import { uploadIncidentMedia, uploadIncidentImages } from '../middleware/upload.js';
 import { validate } from '../middleware/validate.js';
 import { createIncidentSchema, updateIncidentStatusSchema } from '../validators/schemas.js';
 
@@ -26,10 +27,11 @@ router.get('/nearby', getNearbyIncidents);
 router.get('/', getIncidents);
 router.post(
   '/',
-  uploadIncidentImages.array('images', 4),
+  uploadIncidentMedia.array('images', 5),
   validate(createIncidentSchema),
   createIncident
 );
+router.post('/:id/evidence', uploadIncidentImages.array('images', 4), addAdditionalEvidence);
 router.get('/:id', getIncidentById);
 router.patch(
   '/:id/status',

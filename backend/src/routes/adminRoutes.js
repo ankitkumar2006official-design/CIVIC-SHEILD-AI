@@ -13,6 +13,8 @@ import {
   getAdminAssignments,
   getAuditLogs,
   broadcastAdminNotification,
+  getVolunteerRecommendations,
+  exportIncidentsCsv,
 } from '../controllers/adminController.js';
 import { protect, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
@@ -33,6 +35,8 @@ router.get('/incidents', getAdminIncidents);
 router.patch('/incidents/:id/verify', validate(verifyIncidentSchema), verifyIncident);
 router.patch('/incidents/:id/severity', validate(updateSeveritySchema), updateSeverity);
 router.post('/incidents/:id/notes', validate(addAdminNoteSchema), addAdminNote);
+router.get('/incidents/:id/recommendations', getVolunteerRecommendations);
+router.get('/export/csv', exportIncidentsCsv);
 router.get('/analytics', getAnalytics);
 router.get('/volunteers', getVolunteers);
 router.get('/users', getUsers);

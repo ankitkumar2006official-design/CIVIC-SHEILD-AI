@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Incident, INCIDENT_STATUSES } from '../models/Incident.js';
 import { analyzeIncidentWithAI } from '../services/groqService.js';
 import { detectPotentialDuplicates } from '../services/duplicateService.js';
+import { detectSuspiciousSignals } from '../services/suspiciousService.js';
 import {
   createAndEmitNotification,
   emitToAdmins,
@@ -33,9 +34,16 @@ export const createIncident = async (req, res, next) => {
       longitude,
       coordinateSource,
       isDemo,
+      isSos,
     } = req.body;
 
-    const imageUrls = (req.files || []).map((file) => `/uploads/${file.filename}`);
+    const uploaded = req.files || [];
+    const imageUrls = uploaded
+      .filter((f) => f.mimetype.startsWith('image/'))
+      .map((f) => `/uploads/${f.filename}`);
+    const videoUrls = uploaded
+      .filter((f) => f.mimetype.startsWith('video/'))
+      .map((f) => `/uploads/${f.filename}`);
 
     const hasCoords =
       typeof latitude === 'number' &&
@@ -55,6 +63,8 @@ export const createIncident = async (req, res, next) => {
       address: address || '',
       contactDetails: contactDetails || '',
       imageUrls,
+      videoUrls,
+      isSos: Boolean(isSos),
       ...(hasCoords
         ? {
             coordinates: { type: 'Point', coordinates: coordsPair },
@@ -69,15 +79,33 @@ export const createIncident = async (req, res, next) => {
       incidentStatus: 'Submitted',
       reportedBy: req.user._id,
       isDemo: Boolean(isDemo),
+      timeline: [
+        {
+          event: isSos ? 'SOS Report Submitted' : 'Incident Submitted',
+          detail: `Report ${reportId} recorded for category ${category}.`,
+          actorName: req.user.name,
+          actorRole: req.user.role,
+        },
+      ],
     });
 
-    // Step 2: Run AI analysis (Groq API with transparent fallback)
-    const aiResult = await analyzeIncidentWithAI({
-      title,
-      description,
-      categoryHint: category,
-      address,
-    });
+    // Step 2: Run AI analysis (Groq API with transparent fallback) + suspicious review signals
+    const [aiResult, suspiciousFlags] = await Promise.all([
+      analyzeIncidentWithAI({
+        title,
+        description,
+        categoryHint: category,
+        address,
+      }),
+      detectSuspiciousSignals({
+        userId: req.user._id,
+        excludeId: incident._id,
+        title,
+        description,
+        category,
+        isDemo: Boolean(isDemo),
+      }),
+    ]);
 
     // Step 3: Run duplicate detection (geospatial + category + time + text/AI)
     const duplicates = await detectPotentialDuplicates({
@@ -100,6 +128,12 @@ export const createIncident = async (req, res, next) => {
       detectedLanguage: aiResult.detectedLanguage || 'en',
       assistanceRequired: aiResult.assistanceRequired || [],
       keywords: aiResult.keywords || [],
+      explanation: aiResult.explanation || '',
+      missingInfo: aiResult.missingInfo || [],
+      verificationPriority: aiResult.verificationPriority || 'Standard',
+      recommendedSkills: aiResult.recommendedSkills || [],
+      visionSupported: Boolean(aiResult.visionSupported),
+      visionNote: aiResult.visionNote || '',
       requiresHumanVerification: true,
       provider: aiResult.provider,
       model: aiResult.model || '',
@@ -112,6 +146,21 @@ export const createIncident = async (req, res, next) => {
     incident.aiConfidence = aiResult.confidence;
     incident.aiSummary = aiResult.summary;
     incident.relatedReports = duplicates;
+    incident.suspiciousFlags = suspiciousFlags;
+    incident.timeline.push({
+      event: 'AI Triage Completed',
+      detail: `Preliminary ${aiResult.severity} (${aiResult.provider === 'groq' ? `Groq ${aiResult.model}` : 'rule-based fallback'}). Requires human verification.`,
+      actorName: 'CivicShield AI',
+      actorRole: 'ai',
+    });
+    if (duplicates.length) {
+      incident.timeline.push({
+        event: 'Related Reports Linked',
+        detail: `${duplicates.length} candidate duplicate(s) linked for administrator review.`,
+        actorName: 'Duplicate Engine',
+        actorRole: 'system',
+      });
+    }
     await incident.save();
 
     // Step 5: Notify admins in real-time & persist notification
@@ -395,6 +444,15 @@ export const updateIncidentStatus = async (req, res, next) => {
 
     const previousStatus = incident.incidentStatus;
     incident.incidentStatus = incidentStatus;
+    if (incidentStatus === 'Resolved' && !incident.resolvedAt) {
+      incident.resolvedAt = new Date();
+    }
+    incident.timeline.push({
+      event: `Status: ${incidentStatus}`,
+      detail: note || `Moved from ${previousStatus} to ${incidentStatus}.`,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
     if (note) {
       incident.adminNotes.push({
         note,
@@ -437,6 +495,55 @@ export const updateIncidentStatus = async (req, res, next) => {
     res.json({
       success: true,
       message: `Incident status updated to ${incidentStatus}.`,
+      incident,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const addAdditionalEvidence = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+    const isOwner = incident.reportedBy.toString() === req.user._id.toString();
+    const isAdmin = ['admin', 'super_admin', 'department_admin'].includes(req.user.role);
+    if (!isOwner && !isAdmin) {
+      return res.status(403).json({ success: false, message: 'Only the reporter or an admin can submit additional evidence.' });
+    }
+
+    const files = (req.files || []).filter((f) => f.mimetype.startsWith('image/'));
+    const imageUrls = files.map((f) => `/uploads/${f.filename}`);
+    const note = String(req.body.note || '').trim().slice(0, 600);
+
+    if (!note && !imageUrls.length) {
+      return res.status(400).json({ success: false, message: 'Provide a note or at least one image.' });
+    }
+
+    incident.evidenceSubmissions.push({
+      note,
+      imageUrls,
+      submittedBy: req.user._id,
+    });
+    if (imageUrls.length) incident.imageUrls.push(...imageUrls);
+    incident.timeline.push({
+      event: 'Additional Evidence Submitted',
+      detail: note || `${imageUrls.length} photo(s) attached.`,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    emitToAdmins('incident:updated', {
+      incidentId: incident._id,
+      reportId: incident.reportId,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Additional evidence attached to report.',
       incident,
     });
   } catch (err) {

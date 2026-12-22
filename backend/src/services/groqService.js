@@ -8,9 +8,13 @@ const aiClassificationSchema = z.object({
   confidence: z.number().min(0).max(1),
   summary: z.string().min(5).max(400),
   translatedSummary: z.string().max(400).optional().default(''),
-  detectedLanguage: z.enum(['en', 'hi', 'mixed']).optional().default('en'),
+  detectedLanguage: z.enum(['en', 'hi', 'hinglish', 'mixed']).optional().default('en'),
   assistanceRequired: z.array(z.string().max(100)).max(6).default([]),
   keywords: z.array(z.string().max(50)).max(10).default([]),
+  explanation: z.string().max(400).optional().default(''),
+  missingInfo: z.array(z.string().max(120)).max(5).optional().default([]),
+  verificationPriority: z.enum(['Urgent', 'High', 'Standard', 'Low']).optional().default('Standard'),
+  recommendedSkills: z.array(z.string().max(60)).max(5).optional().default([]),
   requiresHumanVerification: z.boolean().default(true),
 });
 
@@ -28,11 +32,16 @@ const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 
 const hasGroqKey = () => Boolean(env.GROQ_API_KEY && env.GROQ_API_KEY.trim().length > 10);
 
+const VISION_CAPABLE_HINT = /vision|llava|llama-4-scout|llama-4-maverick|pixtral/i;
+const isVisionModel = () => VISION_CAPABLE_HINT.test(env.GROQ_MODEL || '');
+
 const detectLanguageHeuristic = (text) => {
   const hasDevanagari = /[\u0900-\u097F]/.test(text);
   const hasLatin = /[a-zA-Z]{2,}/.test(text);
   if (hasDevanagari && hasLatin) return 'mixed';
   if (hasDevanagari) return 'hi';
+  const hinglishTerms = /\b(paani|pani|baarish|barish|sadak|raasta|band|ped|gir|gaya|gayi|aag|dhua|ghayal|behosh|bahut|zyada|madad|jaldi|ghar|neeche|bahar|bhai|log|phase|fanse|gaadi)\b/i;
+  if (hinglishTerms.test(text)) return 'hinglish';
   return 'en';
 };
 
@@ -119,33 +128,45 @@ const runFallbackClassification = ({ title = '', description = '', categoryHint 
   const categoryRules = [
     {
       category: 'Flood',
-      terms: ['flood', 'waterlog', 'water logging', 'submerged', 'inundat', 'drain overflow', 'heavy rain', 'बाढ़', 'जलभराव', 'पानी भर', 'बारिश'],
+      terms: ['flood', 'waterlog', 'water logging', 'submerged', 'inundat', 'drain overflow', 'heavy rain', 'paani', 'pani bhar', 'baarish', 'barish', 'jalbharav', 'बाढ़', 'जलभराव', 'पानी भर', 'बारिश'],
       assistance: ['Water level assessment', 'Drainage clearance alert', 'Resident evacuation assessment'],
+      skills: ['Crowd Guidance', 'Relief Distribution', 'Hindi & English'],
     },
     {
       category: 'Fire',
-      terms: ['fire', 'smoke', 'flame', 'burn', 'short circuit', 'blast', 'explosion', 'आग', 'धुआं', 'जल रहा'],
+      terms: ['fire', 'smoke', 'flame', 'burn', 'short circuit', 'blast', 'explosion', 'aag', 'dhua', 'आग', 'धुआं', 'जल रहा'],
       assistance: ['Immediate official fire-service alert advisory', 'Crowd perimeter guidance', 'Utility isolation check'],
+      skills: ['Crowd Guidance', 'Community Communication'],
+    },
+    {
+      category: 'Road accident',
+      terms: ['crash', 'collision', 'hit and run', 'bike accident', 'car accident', 'truck hit', 'accident', 'durghatna', 'दुर्घटना', 'टक्कर', 'एक्सीडेंट'],
+      assistance: ['Official ambulance/police advisory', 'Safe traffic diversion check', 'Landmark relay'],
+      skills: ['First Aid Awareness', 'Traffic Guidance'],
     },
     {
       category: 'Medical emergency',
-      terms: ['medical', 'ambulance', 'unconscious', 'bleeding', 'heart', 'injured', 'accident', 'fracture', 'cardiac', 'घायल', 'बेहोश', 'एम्बुलेंस', 'चिकित्सा', 'दिल'],
+      terms: ['medical', 'ambulance', 'unconscious', 'bleeding', 'heart', 'injured', 'fracture', 'cardiac', 'behosh', 'ghayal', 'घायल', 'बेहोश', 'एम्बुलेंस', 'चिकित्सा', 'दिल'],
       assistance: ['Official ambulance advisory', 'Scene clearance & directions', 'Basic first-aid qualified check'],
+      skills: ['First Aid Awareness', 'Community Communication'],
     },
     {
       category: 'Fallen tree',
-      terms: ['fallen tree', 'tree fell', 'uprooted', 'branch fell', 'tree block', 'पेड़ गिर', 'पेड़ टूटा'],
+      terms: ['fallen tree', 'tree fell', 'uprooted', 'branch fell', 'tree block', 'ped gir', 'पेड़ गिर', 'पेड़ टूटा'],
       assistance: ['Road detour signage', 'Municipal tree-clearing assessment', 'Powerline hazard check'],
+      skills: ['Traffic Guidance', 'Logistics Coordination'],
     },
     {
       category: 'Road blockage',
-      terms: ['road block', 'blocked road', 'traffic jam', 'landslide', 'debris', 'pothole', 'collapsed wall', 'सड़क बंद', 'रास्ता बंद', 'मलबा', 'जाम'],
+      terms: ['road block', 'blocked road', 'traffic jam', 'landslide', 'debris', 'pothole', 'collapsed wall', 'sadak band', 'raasta band', 'सड़क बंद', 'रास्ता बंद', 'मलबा', 'जाम'],
       assistance: ['Traffic diversion advisory', 'Hazard coning & warning', 'Road clearance coordination'],
+      skills: ['Traffic Guidance', 'Logistics Coordination'],
     },
     {
       category: 'Infrastructure damage',
-      terms: ['bridge', 'pole', 'wire', 'electric', 'pipe burst', 'sinkhole', 'crack', 'building', 'collapsed', 'sewage', 'transformer', 'बिजली', 'तार', 'पाइप', 'पुल', 'इमारत', 'गड्ढा'],
+      terms: ['bridge', 'pole', 'wire', 'electric', 'pipe burst', 'sinkhole', 'crack', 'building', 'collapsed', 'sewage', 'transformer', 'bijli', 'taar', 'बिजली', 'तार', 'पाइप', 'पुल', 'इमारत', 'गड्ढा'],
       assistance: ['Utility hazard perimeter', 'Engineering inspection request', 'Resident warning notification'],
+      skills: ['Community Communication', 'Crowd Guidance'],
     },
   ];
 
@@ -201,6 +222,13 @@ const runFallbackClassification = ({ title = '', description = '', categoryHint 
       ? `Detected ${detectedLanguage === 'hi' ? 'Hindi' : 'bilingual Hindi/English'} report classified under ${category} (${severity} preliminary severity). Review original description for full detail.`
       : '';
 
+  const priorityMap = { Critical: 'Urgent', High: 'High', Medium: 'Standard', Low: 'Low' };
+  const missingInfo = [];
+  if (description.trim().length < 40) missingInfo.push('Additional description of scale or immediate hazards');
+  if (!/near|sector|road|lane|gate|block|ward|junction|अंडरपास|रोड|सेक्टर/i.test(`${title} ${description}`)) {
+    missingInfo.push('Exact landmark or street confirmation');
+  }
+
   return {
     category,
     severity,
@@ -211,6 +239,14 @@ const runFallbackClassification = ({ title = '', description = '', categoryHint 
     assistanceRequired:
       matched?.assistance || ['Human verification assessment', 'Local situation check'],
     keywords: keywords.length ? keywords : [category.toLowerCase()],
+    explanation: `Preliminary rule-based estimate derived from ${bestHits} matching keyword signal(s) for ${category}.`,
+    missingInfo,
+    verificationPriority: priorityMap[severity] || 'Standard',
+    recommendedSkills: matched?.skills || ['Community Communication'],
+    visionSupported: isVisionModel(),
+    visionNote: isVisionModel()
+      ? 'Configured model supports vision input.'
+      : `Configured model (${env.GROQ_MODEL}) is text-only; uploaded photographs are stored for human review rather than AI vision classification.`,
     requiresHumanVerification: true,
     provider: 'fallback_rules',
     model: 'rule-based-fallback-v1',
@@ -224,24 +260,28 @@ export const analyzeIncidentWithAI = async ({ title = '', description = '', cate
   }
 
   const systemPrompt = `You are the incident triage engine for CivicShield AI, a community emergency intelligence platform.
-Analyse the citizen report (which may be in English, Hindi, or mixed Hindi/English).
+Analyse the citizen report (which may be in English, Hindi Devanagari, Hinglish Romanized Hindi, or mixed).
 Return ONLY a valid JSON object matching this exact schema:
 {
   "category": one of ${JSON.stringify(INCIDENT_CATEGORIES)},
   "severity": one of ${JSON.stringify(SEVERITY_LEVELS)},
   "confidence": number between 0 and 1 (classification confidence ONLY, NOT real-world severity),
   "summary": concise 1-sentence English summary (<= 220 chars) for administrators,
-  "translatedSummary": if original text contains Hindi, provide English normalised translation summary; otherwise empty string "",
-  "detectedLanguage": "en" | "hi" | "mixed",
-  "assistanceRequired": array of 2-4 cautious, non-assumptive assessment/support items (e.g. "Evacuation assessment", "Water rescue assessment"),
+  "translatedSummary": if original text contains Hindi or Hinglish, provide normalised English translation summary; otherwise empty string "",
+  "detectedLanguage": "en" | "hi" | "hinglish" | "mixed",
+  "assistanceRequired": array of 2-4 cautious, non-assumptive assessment/support items,
   "keywords": array of 3-6 concise lowercase keywords,
+  "explanation": brief 1-sentence rationale for the preliminary severity estimate,
+  "missingInfo": array of 0-3 helpful details the verifier may request (e.g., exact landmark, injuries status),
+  "verificationPriority": "Urgent" | "High" | "Standard" | "Low",
+  "recommendedSkills": array of 1-3 safe community volunteer skills (e.g. "First Aid Awareness", "Traffic Guidance", "Crowd Guidance", "Relief Distribution", "Hindi & English"),
   "requiresHumanVerification": true
 }
 Rules:
 - Never claim emergency services have been dispatched.
 - Do not confuse AI confidence with emergency severity.
 - Always set requiresHumanVerification to true.
-- Preserve accuracy: do not invent addresses or casualties not stated in the report.`;
+- Preserve accuracy: do not invent addresses, casualties, or photo contents.`;
 
   const userPrompt = `Title: ${title || 'Not provided'}
 User-selected category: ${categoryHint || 'Not provided'}
@@ -264,6 +304,10 @@ Report description: ${description}`;
 
     return {
       ...validated,
+      visionSupported: isVisionModel(),
+      visionNote: isVisionModel()
+        ? 'Configured model supports vision input.'
+        : `Configured model (${env.GROQ_MODEL}) is text-only; uploaded photographs are preserved for human verifier inspection.`,
       requiresHumanVerification: true,
       provider: 'groq',
       model: env.GROQ_MODEL,
@@ -441,4 +485,6 @@ export const getAiStatus = () => ({
   groqConfigured: hasGroqKey(),
   model: env.GROQ_MODEL,
   mode: hasGroqKey() ? 'groq' : 'fallback_rules',
+  visionSupported: isVisionModel(),
+  supportedLanguages: ['English', 'Hindi', 'Hinglish'],
 });

@@ -107,6 +107,12 @@ export const updateProfile = async (req, res, next) => {
       if (skills !== undefined) updates.skills = skills;
       if (availability !== undefined) updates.availability = availability;
     }
+    if (req.body.notificationPreferences !== undefined) {
+      updates.notificationPreferences = {
+        ...req.user.notificationPreferences?.toObject?.(),
+        ...req.body.notificationPreferences,
+      };
+    }
 
     const user = await User.findByIdAndUpdate(
       req.user._id,
@@ -117,6 +123,78 @@ export const updateProfile = async (req, res, next) => {
     res.json({
       success: true,
       message: 'Profile updated successfully.',
+      user: user.toSafeJSON(),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const changePassword = async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    const user = await User.findById(req.user._id).select('+passwordHash');
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+
+    const match = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!match) {
+      return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
+    }
+
+    user.passwordHash = await bcrypt.hash(newPassword, 12);
+    user.passwordChangedAt = new Date();
+    await user.save();
+
+    res.json({ success: true, message: 'Password updated successfully.' });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const uploadAvatar = async (req, res, next) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: 'Please select an image file.' });
+    }
+    const profileImage = `/uploads/${req.file.filename}`;
+    const user = await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: { profileImage } },
+      { new: true }
+    );
+    res.json({ success: true, message: 'Profile picture updated.', user: user.toSafeJSON() });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const addSavedLocation = async (req, res, next) => {
+  try {
+    const user = await User.findByIdAndUpdate(
+      req.user._id,
+      { $push: { savedLocations: req.body } },
+      { new: true, runValidators: true }
+    );
+    res.status(201).json({
+      success: true,
+      message: 'Location saved.',
+      user: user.toSafeJSON(),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const removeSavedLocation = async (req, res, next) => {
+  try {
+    const user = await User.findByIdAndUpdate(
+      req.user._id,
+      { $pull: { savedLocations: { _id: req.params.locId } } },
+      { new: true }
+    );
+    res.json({
+      success: true,
+      message: 'Saved location removed.',
       user: user.toSafeJSON(),
     });
   } catch (err) {

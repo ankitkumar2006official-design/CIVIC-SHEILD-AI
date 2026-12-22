@@ -301,8 +301,160 @@ export const getAnalytics = async (req, res, next) => {
         byStatus,
         byVerification,
         dailyTrend,
+        ...(await (async () => {
+          const [verifiedTotal, allTotal, suspiciousCount, resolvedDocs] = await Promise.all([
+            Incident.countDocuments({ ...scope, verificationStatus: 'Verified' }),
+            Incident.countDocuments(scope),
+            Incident.countDocuments({ ...scope, 'suspiciousFlags.0': { $exists: true } }),
+            Incident.find({ ...scope, incidentStatus: 'Resolved' })
+              .select('createdAt updatedAt resolvedAt')
+              .limit(200),
+          ]);
+          const resolutionHours = resolvedDocs
+            .map((d) => {
+              const end = d.resolvedAt || d.updatedAt;
+              return end ? Math.max(0, (new Date(end) - new Date(d.createdAt)) / 36e5) : null;
+            })
+            .filter((v) => v !== null);
+          const avgResolutionHours = resolutionHours.length
+            ? Number((resolutionHours.reduce((a, b) => a + b, 0) / resolutionHours.length).toFixed(1))
+            : null;
+          return {
+            verificationRate: allTotal ? Math.round((verifiedTotal / allTotal) * 100) : 0,
+            suspiciousCount,
+            avgResolutionHours,
+          };
+        })()),
       },
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getVolunteerRecommendations = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+    const volunteers = await User.find({
+      role: { $in: ['volunteer', 'responder'] },
+      isActive: true,
+    }).select('-passwordHash');
+
+    const activeAssignments = await Assignment.aggregate([
+      { $match: { status: { $in: ['pending', 'accepted', 'in_progress'] } } },
+      { $group: { _id: '$volunteerId', count: { $sum: 1 } } },
+    ]);
+    const workloadMap = new Map(activeAssignments.map((a) => [a._id.toString(), a.count]));
+    const recommendedSkills = (incident.aiAnalysis?.recommendedSkills || []).map((s) => s.toLowerCase());
+
+    const ranked = volunteers
+      .map((v) => {
+        let score = 0;
+        const reasons = [];
+        if (v.availability === 'available') {
+          score += 40;
+          reasons.push('Available');
+        } else if (v.availability === 'busy') {
+          score += 10;
+          reasons.push('Currently busy');
+        }
+        const workload = workloadMap.get(v._id.toString()) || 0;
+        const workloadBonus = Math.max(0, 25 - workload * 8);
+        score += workloadBonus;
+        reasons.push(`${workload} active task(s)`);
+
+        const matchedSkills = (v.skills || []).filter((sk) =>
+          recommendedSkills.some((rs) => sk.toLowerCase().includes(rs) || rs.includes(sk.toLowerCase()))
+        );
+        if (matchedSkills.length) {
+          score += Math.min(30, matchedSkills.length * 15);
+          reasons.push(`Skill match: ${matchedSkills.join(', ')}`);
+        }
+        return {
+          volunteer: v.toSafeJSON(),
+          score,
+          workload,
+          matchedSkills,
+          reasons,
+        };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    res.json({
+      success: true,
+      note: 'Recommendations assist administrator judgement only. No volunteer is auto-assigned or dispatched.',
+      recommendations: ranked.slice(0, 6),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const csvCell = (val) => {
+  const s = String(val ?? '');
+  // Neutralize CSV formula injection (=, +, -, @)
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
+export const exportIncidentsCsv = async (req, res, next) => {
+  try {
+    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+    if (req.query.category) scope.category = req.query.category;
+    if (req.query.severity) scope.severity = req.query.severity;
+
+    const incidents = await Incident.find(scope)
+      .sort({ createdAt: -1 })
+      .limit(1000)
+      .select('reportId title category severity severitySource verificationStatus incidentStatus address coordinates isDemo aiConfidence aiSummary createdAt resolvedAt');
+
+    const header = [
+      'Report ID',
+      'Title',
+      'Category',
+      'Severity',
+      'Severity Source',
+      'Verification',
+      'Status',
+      'Address',
+      'Latitude',
+      'Longitude',
+      'AI Confidence',
+      'Simulated Demo',
+      'Created At',
+      'Resolved At',
+      'AI Summary',
+    ].join(',');
+
+    const rows = incidents.map((i) => {
+      const [lng, lat] = i.coordinates?.coordinates || ['', ''];
+      return [
+        i.reportId,
+        i.title,
+        i.category,
+        i.severity,
+        i.severitySource,
+        i.verificationStatus,
+        i.incidentStatus,
+        i.address,
+        lat,
+        lng,
+        i.aiConfidence ?? '',
+        i.isDemo ? 'YES' : 'NO',
+        i.createdAt?.toISOString() || '',
+        i.resolvedAt?.toISOString() || '',
+        i.aiSummary || '',
+      ]
+        .map(csvCell)
+        .join(',');
+    });
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="civicshield-incidents.csv"');
+    res.send([header, ...rows].join('\n'));
   } catch (err) {
     next(err);
   }

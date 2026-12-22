@@ -8,6 +8,8 @@ import {
   AlertTriangle,
   X,
   GitCompareArrows,
+  Mic,
+  MicOff,
 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { Card } from '../../components/ui/Card';
@@ -35,6 +37,34 @@ export const ReportIncidentPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
+  const [listening, setListening] = useState(false);
+  const [voiceLang, setVoiceLang] = useState('en-IN');
+
+  const startVoice = () => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      toast.error('Voice input is not supported in this browser.');
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = voiceLang;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    setListening(true);
+    rec.onresult = (evt) => {
+      const transcript = evt.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        setForm((f) => ({
+          ...f,
+          description: f.description ? `${f.description} ${transcript}` : transcript,
+        }));
+        toast.success('Voice description captured.');
+      }
+    };
+    rec.onerror = () => toast.error('Could not capture voice audio.');
+    rec.onend = () => setListening(false);
+    rec.start();
+  };
 
   const captureGPS = () => {
     if (!navigator.geolocation) {
@@ -237,9 +267,31 @@ export const ReportIncidentPage = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-navy-800 mb-1">
-                Detailed Description (English or हिन्दी) *
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="text-xs font-semibold text-navy-800">
+                  Detailed Description (English, हिन्दी, or Hinglish) *
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={voiceLang}
+                    onChange={(e) => setVoiceLang(e.target.value)}
+                    className="text-[11px] rounded border border-slate-300 bg-white px-2 py-1"
+                    aria-label="Voice language"
+                  >
+                    <option value="en-IN">Voice: English</option>
+                    <option value="hi-IN">Voice: हिन्दी</option>
+                  </select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={listening ? 'emergency' : 'secondary'}
+                    onClick={startVoice}
+                  >
+                    {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                    {listening ? 'Listening…' : 'Speak'}
+                  </Button>
+                </div>
+              </div>
               <textarea
                 required
                 minLength={10}
@@ -263,7 +315,7 @@ export const ReportIncidentPage = () => {
                 </span>
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
                   multiple
                   onChange={handleFileChange}
                   className="sr-only"

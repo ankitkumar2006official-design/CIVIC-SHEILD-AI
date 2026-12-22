@@ -35,6 +35,46 @@ export const updateProfileSchema = z.object({
   serviceArea: z.string().trim().max(120).optional(),
   skills: z.array(z.string().trim().max(60)).max(15).optional(),
   availability: z.enum(['available', 'busy', 'offline']).optional(),
+  notificationPreferences: z
+    .object({
+      inApp: z.boolean().optional(),
+      browserPush: z.boolean().optional(),
+      emailAlerts: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required'),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128),
+});
+
+export const savedLocationSchema = z.object({
+  label: z.string().trim().min(2).max(80),
+  address: z.string().trim().max(240).optional().default(''),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+});
+
+export const createFacilitySchema = z.object({
+  name: z.string().trim().min(2).max(160),
+  category: z.enum([
+    'Hospital',
+    'Ambulance',
+    'Fire station',
+    'Police station',
+    'Shelter',
+    'Blood bank',
+    'NGO',
+    'Community centre',
+  ]),
+  address: z.string().trim().min(4).max(300),
+  city: z.string().trim().max(80).optional().default(''),
+  phone: z.string().trim().max(40).optional().default(''),
+  operatingHours: z.string().trim().max(80).optional().default('Unverified'),
+  notes: z.string().trim().max(400).optional().default(''),
+  latitude: z.number().min(-90).max(90).nullable().optional(),
+  longitude: z.number().min(-180).max(180).nullable().optional(),
 });
 
 export const createIncidentSchema = z.object({
@@ -61,6 +101,10 @@ export const createIncidentSchema = z.object({
     }),
   coordinateSource: z.enum(['gps', 'map_picker', 'none']).optional().default('none'),
   isDemo: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
+  isSos: z
     .union([z.boolean(), z.string()])
     .optional()
     .transform((v) => v === true || v === 'true'),
