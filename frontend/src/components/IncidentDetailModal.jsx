@@ -161,6 +161,22 @@ export const IncidentDetailModal = ({ incident, onClose, onRefresh, footer }) =>
             </div>
           )}
 
+          {incident.mediaIntegrity?.length > 0 && (
+            <div className="mt-3 rounded-lg bg-slate-50 border border-slate-200 p-2.5 space-y-1">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Evidence SHA-256 Integrity Hashes
+              </p>
+              {incident.mediaIntegrity.map((m, idx) => (
+                <p key={idx} className="text-[10px] font-mono text-slate-600 break-all">
+                  #{idx + 1} ({m.mimeType}): {m.sha256}
+                </p>
+              ))}
+              <p className="text-[10px] text-slate-400 italic">
+                Hash verifies post-upload file integrity only — it does not prove photograph authenticity.
+              </p>
+            </div>
+          )}
+
           {incident.videoUrls?.length > 0 && (
             <div className="mt-3 space-y-2">
               {incident.videoUrls.map((url, idx) => (

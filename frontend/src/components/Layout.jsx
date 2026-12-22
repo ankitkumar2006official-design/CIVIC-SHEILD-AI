@@ -27,6 +27,8 @@ import {
   ChevronRight,
   Activity,
   Settings,
+  GitCompareArrows,
+  Clock,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { NotificationBell } from './NotificationBell';
@@ -62,12 +64,15 @@ const NAV_BY_ROLE = {
     { to: '/admin', label: 'Command Center', icon: LayoutDashboard, end: true },
     { to: '/admin/incidents', label: 'Incident Verification', icon: AlertTriangle },
     { to: '/admin/sos', label: 'SOS Control Center', icon: PhoneCall },
+    { to: '/admin/situation-room', label: 'Situation Room', icon: Radio },
+    { to: '/admin/intelligence', label: 'Relationship Graph', icon: GitCompareArrows },
     { to: '/admin/map', label: 'Live GIS Map', icon: MapPin },
     { to: '/admin/volunteers', label: 'Response Management', icon: ShieldCheck },
     { to: '/risk-intelligence', label: 'AI Risk Intelligence', icon: Activity },
     { to: '/admin/users', label: 'Citizen Management', icon: Users },
     { to: '/admin/departments', label: 'Departments', icon: Building2 },
     { to: '/admin/analytics', label: 'Analytics & Reports', icon: BarChart3 },
+    { to: '/admin/sla', label: 'SLA Monitoring', icon: Clock },
     { to: '/admin/notifications', label: 'Notifications', icon: Bell },
     { to: '/admin/audit-logs', label: 'Audit Logs', icon: History },
     { to: '/admin/demo', label: 'Demo Mode', icon: FlaskConical },

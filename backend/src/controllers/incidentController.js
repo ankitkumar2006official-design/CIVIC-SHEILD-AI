@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import fs from 'fs';
 import { EmergencyFacility } from '../models/EmergencyFacility.js';
 import { Incident, INCIDENT_STATUSES } from '../models/Incident.js';
 import { analyzeIncidentWithAI } from '../services/groqService.js';
@@ -46,6 +47,20 @@ export const createIncident = async (req, res, next) => {
     const videoUrls = uploaded
       .filter((f) => f.mimetype.startsWith('video/'))
       .map((f) => `/uploads/${f.filename}`);
+    const mediaIntegrity = uploaded.map((f) => {
+      let sha256 = '';
+      try {
+        sha256 = crypto.createHash('sha256').update(fs.readFileSync(f.path)).digest('hex');
+      } catch {
+        sha256 = 'unavailable';
+      }
+      return {
+        url: `/uploads/${f.filename}`,
+        sha256,
+        mimeType: f.mimetype,
+        sizeBytes: f.size,
+      };
+    });
 
     const hasCoords =
       typeof latitude === 'number' &&
@@ -66,6 +81,7 @@ export const createIncident = async (req, res, next) => {
       contactDetails: contactDetails || '',
       imageUrls,
       videoUrls,
+      mediaIntegrity,
       isSos: Boolean(isSos),
       isAnonymous: Boolean(isAnonymous),
       ...(hasCoords

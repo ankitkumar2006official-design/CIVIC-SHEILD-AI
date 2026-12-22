@@ -125,6 +125,18 @@ const incidentSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    mediaIntegrity: {
+      type: [
+        {
+          url: { type: String, required: true },
+          sha256: { type: String, required: true },
+          mimeType: { type: String, default: '' },
+          sizeBytes: { type: Number, default: 0 },
+          recordedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
     isSos: {
       type: Boolean,
       default: false,

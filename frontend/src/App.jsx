@@ -39,6 +39,9 @@ import { AdminSosCenterPage } from './pages/admin/AdminSosCenterPage';
 import { AdminDepartmentsPage } from './pages/admin/AdminDepartmentsPage';
 import { AdminMapPage } from './pages/admin/AdminMapPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
+import { AdminSituationRoomPage } from './pages/admin/AdminSituationRoomPage';
+import { AdminSlaPage } from './pages/admin/AdminSlaPage';
+import { AdminRelationshipPage } from './pages/admin/AdminRelationshipPage';
 
 const ADMIN_ALL = ['admin', 'super_admin', 'department_admin', 'verifier'];
 const VOLUNTEER_ALL = ['volunteer', 'responder', ...ADMIN_ALL];
@@ -262,6 +265,30 @@ export default function App() {
                     element={
                       <ProtectedRoute allowedRoles={ADMIN_ALL}>
                         <AdminSettingsPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/admin/situation-room"
+                    element={
+                      <ProtectedRoute allowedRoles={ADMIN_ALL}>
+                        <AdminSituationRoomPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/admin/sla"
+                    element={
+                      <ProtectedRoute allowedRoles={ADMIN_ALL}>
+                        <AdminSlaPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/admin/intelligence"
+                    element={
+                      <ProtectedRoute allowedRoles={ADMIN_ALL}>
+                        <AdminRelationshipPage />
                       </ProtectedRoute>
                     }
                   />

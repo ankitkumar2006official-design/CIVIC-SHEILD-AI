@@ -94,6 +94,39 @@ export const AdminUsersPage = () => {
           </table>
         </div>
       </Card>
+      <Card className="p-5 mt-5">
+        <h3 className="text-sm font-bold text-navy-800 mb-3">Role Permission Matrix</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                <th className="px-3 py-2">Role</th>
+                <th className="px-3 py-2">Report & Track</th>
+                <th className="px-3 py-2">Accept Tasks</th>
+                <th className="px-3 py-2">Verify Reports</th>
+                <th className="px-3 py-2">Assign & Admin</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {[
+                ['citizen', 'Yes', 'No', 'No', 'No'],
+                ['volunteer / responder', 'Yes', 'Yes', 'No', 'No'],
+                ['verifier', 'Yes', 'No', 'Yes', 'Limited'],
+                ['department_admin', 'Yes', 'No', 'Yes', 'Yes'],
+                ['admin / super_admin', 'Yes', 'Yes', 'Yes', 'Full'],
+              ].map((row) => (
+                <tr key={row[0]}>
+                  <td className="px-3 py-2 font-mono font-semibold text-navy-800">{row[0]}</td>
+                  <td className="px-3 py-2">{row[1]}</td>
+                  <td className="px-3 py-2">{row[2]}</td>
+                  <td className="px-3 py-2">{row[3]}</td>
+                  <td className="px-3 py-2">{row[4]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
     </Layout>
   );
 };

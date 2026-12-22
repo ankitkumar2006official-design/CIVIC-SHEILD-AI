@@ -20,6 +20,9 @@ import {
   acknowledgeIncident,
   requestAdditionalEvidence,
   assignDepartment,
+  getSlaMetrics,
+  getRelationshipGraph,
+  exportAuditLogsCsv,
 } from '../controllers/adminController.js';
 import {
   getDepartments,
@@ -62,6 +65,9 @@ router.patch('/users/:id/status', validate(updateUserStatusSchema), toggleUserSt
 router.get('/assignments', getAdminAssignments);
 router.post('/assignments', validate(createAssignmentSchema), createAssignment);
 router.get('/audit-logs', getAuditLogs);
+router.get('/audit-logs/export/csv', exportAuditLogsCsv);
+router.get('/sla', getSlaMetrics);
+router.get('/relationship-graph', getRelationshipGraph);
 router.post('/notifications/broadcast', broadcastAdminNotification);
 
 export default router;

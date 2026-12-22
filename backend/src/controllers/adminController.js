@@ -697,6 +697,190 @@ export const assignDepartment = async (req, res, next) => {
   }
 };
 
+export const getSlaMetrics = async (req, res, next) => {
+  try {
+    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+    const verifyTargetHrs = Math.max(0.5, Number(req.query.verifyTargetHrs) || 4);
+    const resolveTargetHrs = Math.max(1, Number(req.query.resolveTargetHrs) || 24);
+    const now = Date.now();
+
+    const [pendingDocs, verifiedDocs, resolvedDocs, activeAssignments] = await Promise.all([
+      Incident.find({ ...scope, verificationStatus: 'Pending', mergedInto: { $eq: null } })
+        .select('reportId title category severity isSos assignedVolunteers isDemo createdAt')
+        .lean(),
+      Incident.find({ ...scope, verifiedAt: { $ne: null } })
+        .select('createdAt verifiedAt')
+        .limit(200)
+        .lean(),
+      Incident.find({ ...scope, incidentStatus: 'Resolved' })
+        .select('createdAt resolvedAt updatedAt')
+        .limit(200)
+        .lean(),
+      Assignment.find({ ...scope, status: { $in: ['pending', 'accepted', 'in_progress'] } })
+        .populate('incidentId', 'reportId title severity')
+        .populate('volunteerId', 'name')
+        .lean(),
+    ]);
+
+    const avg = (arr) =>
+      arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)) : null;
+
+    const verifyTurnaroundHrs = avg(
+      verifiedDocs.map((d) => Math.max(0, (new Date(d.verifiedAt) - new Date(d.createdAt)) / 36e5))
+    );
+    const resolveTurnaroundHrs = avg(
+      resolvedDocs.map((d) =>
+        Math.max(0, (new Date(d.resolvedAt || d.updatedAt) - new Date(d.createdAt)) / 36e5)
+      )
+    );
+
+    const ageingCases = pendingDocs
+      .map((d) => {
+        const ageHours = Number(((now - new Date(d.createdAt).getTime()) / 36e5).toFixed(1));
+        return {
+          ...d,
+          ageHours,
+          breachedVerifyTarget: ageHours > verifyTargetHrs,
+          unassignedCritical:
+            ['Critical', 'High'].includes(d.severity) && (!d.assignedVolunteers || d.assignedVolunteers.length === 0),
+        };
+      })
+      .sort((a, b) => b.ageHours - a.ageHours);
+
+    const overdueAssignments = activeAssignments
+      .map((a) => ({
+        _id: a._id,
+        reportId: a.incidentId?.reportId || '—',
+        title: a.incidentId?.title || '',
+        volunteerName: a.volunteerId?.name || '—',
+        status: a.status,
+        ageHours: Number(((now - new Date(a.assignedAt).getTime()) / 36e5).toFixed(1)),
+      }))
+      .filter((a) => a.ageHours > resolveTargetHrs / 2);
+
+    res.json({
+      success: true,
+      targets: { verifyTargetHrs, resolveTargetHrs },
+      metrics: {
+        pendingCount: pendingDocs.length,
+        breachedVerificationCount: ageingCases.filter((c) => c.breachedVerifyTarget).length,
+        criticalUnassignedCount: ageingCases.filter((c) => c.unassignedCritical).length,
+        overdueAssignmentCount: overdueAssignments.length,
+        avgVerificationHours: verifyTurnaroundHrs,
+        avgResolutionHours: resolveTurnaroundHrs,
+      },
+      ageingCases: ageingCases.slice(0, 20),
+      overdueAssignments: overdueAssignments.slice(0, 15),
+      disclaimer:
+        'Targets are configurable internal CivicShield benchmarks — NOT official government SLAs.',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getRelationshipGraph = async (req, res, next) => {
+  try {
+    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+    const incidents = await Incident.find(scope)
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .select('reportId title category severity verificationStatus incidentStatus address coordinates relatedReports mergedReports mergedInto isDemo createdAt')
+      .lean();
+
+    const byId = new Map(incidents.map((i) => [i._id.toString(), i]));
+    const edges = [];
+    const seen = new Set();
+
+    for (const inc of incidents) {
+      for (const rel of inc.relatedReports || []) {
+        const targetId = rel.incidentId?.toString();
+        if (!targetId || !byId.has(targetId)) continue;
+        const pairKey = [inc._id.toString(), targetId].sort().join('--');
+        if (seen.has(pairKey)) continue;
+        seen.add(pairKey);
+        edges.push({
+          from: inc.reportId,
+          to: rel.reportId,
+          type: 'related_candidate',
+          similarityScore: rel.similarityScore,
+          distanceMeters: rel.distanceMeters,
+          reason: rel.reason,
+        });
+      }
+      for (const m of inc.mergedReports || []) {
+        const targetId = m.incidentId?.toString();
+        if (!targetId) continue;
+        edges.push({
+          from: inc.reportId,
+          to: m.reportId,
+          type: 'merged',
+          similarityScore: 1,
+          reason: `Admin-merged by ${m.mergedBy || 'admin'} (original history preserved)`,
+        });
+      }
+    }
+
+    // Recurring hazard locations
+    const locMap = new Map();
+    for (const inc of incidents) {
+      const key = (inc.address || 'Unspecified').trim();
+      if (!locMap.has(key)) locMap.set(key, { area: key, count: 0, categories: new Set() });
+      const entry = locMap.get(key);
+      entry.count++;
+      entry.categories.add(inc.category);
+    }
+    const recurringAreas = [...locMap.values()]
+      .filter((a) => a.count >= 2)
+      .map((a) => ({ area: a.area, count: a.count, categories: [...a.categories] }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+
+    res.json({
+      success: true,
+      nodes: incidents.map((i) => ({
+        id: i._id,
+        reportId: i.reportId,
+        title: i.title,
+        category: i.category,
+        severity: i.severity,
+        verificationStatus: i.verificationStatus,
+        isDemo: i.isDemo,
+      })),
+      edges,
+      recurringAreas,
+      note: 'Links reflect AI/geospatial similarity candidates and admin-approved merges. Incidents are never auto-merged.',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const exportAuditLogsCsv = async (req, res, next) => {
+  try {
+    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+    const logs = await AuditLog.find(scope).sort({ createdAt: -1 }).limit(1000).lean();
+    const header = ['Timestamp', 'Admin', 'Action', 'Report ID', 'Simulated', 'Details'].join(',');
+    const rows = logs.map((l) =>
+      [
+        l.createdAt?.toISOString() || '',
+        l.adminName || '',
+        l.action,
+        l.reportId || '',
+        l.isDemo ? 'YES' : 'NO',
+        JSON.stringify(l.details || {}),
+      ]
+        .map(csvCell)
+        .join(',')
+    );
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="civicshield-audit-logs.csv"');
+    res.send([header, ...rows].join('\n'));
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const getVolunteers = async (_req, res, next) => {
   try {
     const volunteers = await User.find({ role: 'volunteer' })

@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { History } from 'lucide-react';
+import { History, Download } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { Card, EmptyState } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
 import { DemoTag } from '../../components/ui/Badge';
 import { useDemo } from '../../context/DemoContext';
-import { api } from '../../lib/api';
+import { API_BASE_URL, api } from '../../lib/api';
 import { formatDateTime } from '../../lib/formatters';
 
 export const AdminAuditLogPage = () => {
@@ -17,8 +18,31 @@ export const AdminAuditLogPage = () => {
       .then((res) => setLogs(res.data.logs || []));
   }, [includeDemo]);
 
+  const exportCsv = async () => {
+    const token = localStorage.getItem('civicshield_token');
+    const res = await fetch(`${API_BASE_URL}/api/admin/audit-logs/export/csv?includeDemo=${includeDemo}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `civicshield-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <Layout title="Audit Logs" subtitle="Immutable trail of all administrator verification and coordination actions.">
+    <Layout
+      title="Audit Logs"
+      subtitle="Immutable-style append-only trail of administrator verification and coordination actions."
+      actions={
+        <Button size="sm" variant="secondary" onClick={exportCsv}>
+          <Download className="w-3.5 h-3.5" /> Export CSV
+        </Button>
+      }
+    >
       <Card className="overflow-hidden">
         {logs.length === 0 ? (
           <EmptyState icon={History} title="No audit logs recorded yet" />
