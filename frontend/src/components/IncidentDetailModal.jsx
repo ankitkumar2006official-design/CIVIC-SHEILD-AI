@@ -26,6 +26,7 @@ export const IncidentDetailModal = ({ incident, onClose, onRefresh, footer }) =>
   const [evNote, setEvNote] = useState('');
   const [evFiles, setEvFiles] = useState([]);
   const [uploadingEv, setUploadingEv] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState('');
 
   if (!incident) return null;
 
@@ -144,19 +145,19 @@ export const IncidentDetailModal = ({ incident, onClose, onRefresh, footer }) =>
           {incident.imageUrls?.length > 0 && (
             <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-2">
               {incident.imageUrls.map((url, idx) => (
-                <a
+                <button
+                  type="button"
                   key={idx}
-                  href={resolveMediaUrl(url)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="block rounded-lg overflow-hidden border border-slate-200 hover:border-teal-500 transition-colors"
+                  onClick={() => setLightboxUrl(resolveMediaUrl(url))}
+                  className="block rounded-lg overflow-hidden border border-slate-200 hover:border-teal-500 transition-colors text-left"
+                  title="Click to inspect full-screen"
                 >
                   <img
                     src={resolveMediaUrl(url)}
                     alt={`Incident attachment ${idx + 1}`}
                     className="w-full h-28 object-cover"
                   />
-                </a>
+                </button>
               ))}
             </div>
           )}
@@ -394,6 +395,25 @@ export const IncidentDetailModal = ({ incident, onClose, onRefresh, footer }) =>
 
         {footer && <div className="pt-2 border-t border-slate-200">{footer}</div>}
       </div>
+
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-[1300] bg-navy-950/90 flex items-center justify-center p-4"
+          onClick={() => setLightboxUrl('')}
+        >
+          <img
+            src={lightboxUrl}
+            alt="Full-screen evidence view"
+            className="max-w-full max-h-[90vh] rounded-lg border border-slate-600 shadow-2xl"
+          />
+          <button
+            onClick={() => setLightboxUrl('')}
+            className="absolute top-4 right-4 text-white bg-navy-800/80 hover:bg-navy-700 rounded-full px-3 py-1 text-sm font-bold"
+          >
+            ✕ Close
+          </button>
+        </div>
+      )}
     </Modal>
   );
 };

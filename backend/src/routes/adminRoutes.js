@@ -23,6 +23,7 @@ import {
   getSlaMetrics,
   getRelationshipGraph,
   exportAuditLogsCsv,
+  reanalyzeIncidentWithAI,
 } from '../controllers/adminController.js';
 import {
   getDepartments,
@@ -53,6 +54,7 @@ router.post('/incidents/:id/merge', mergeDuplicateIncident);
 router.post('/incidents/:id/acknowledge', acknowledgeIncident);
 router.post('/incidents/:id/request-evidence', requestAdditionalEvidence);
 router.patch('/incidents/:id/department', assignDepartment);
+router.post('/incidents/:id/reanalyze', reanalyzeIncidentWithAI);
 router.get('/departments', getDepartments);
 router.post('/departments', createDepartment);
 router.patch('/departments/:id', updateDepartment);

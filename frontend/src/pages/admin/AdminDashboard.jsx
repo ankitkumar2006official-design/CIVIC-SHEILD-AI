@@ -46,6 +46,7 @@ export const AdminDashboard = () => {
   const toast = useToast();
   const [stats, setStats] = useState(null);
   const [recentIncidents, setRecentIncidents] = useState([]);
+  const [recentLogs, setRecentLogs] = useState([]);
   const [mapIncidents, setMapIncidents] = useState([]);
   const [facilities, setFacilities] = useState([]);
   const [analytics, setAnalytics] = useState({ bySeverity: [], byCategory: [], byStatus: [] });
@@ -81,6 +82,7 @@ export const AdminDashboard = () => {
       ]);
       setStats(dash.data.stats);
       setRecentIncidents(dash.data.recentIncidents || []);
+      setRecentLogs(dash.data.recentAuditLogs || []);
       setMapIncidents(incRes.data.incidents || []);
       setAnalytics(anRes.data.analytics || { bySeverity: [], byCategory: [], byStatus: [] });
       setFacilities(facRes.data.facilities || []);
@@ -141,13 +143,14 @@ export const AdminDashboard = () => {
               value={stats.totalIncidents}
               icon={FileBarChart2}
               accent="navy"
-              helper={`${stats.demoIncidents} simulated`}
+              helper={`${stats.newReportsToday ?? 0} new today`}
             />
             <StatCard
               label="Pending Review"
               value={stats.pendingVerification}
               icon={Clock}
               accent="amber"
+              helper={`${stats.rejectedIncidents ?? 0} rejected`}
             />
             <StatCard
               label="Critical"
@@ -156,10 +159,11 @@ export const AdminDashboard = () => {
               accent="red"
             />
             <StatCard
-              label="High Priority"
-              value={stats.highPriorityIncidents}
+              label="Verified"
+              value={stats.verifiedIncidents ?? 0}
               icon={AlertTriangle}
               accent="orange"
+              helper={`${stats.highPriorityIncidents ?? 0} high open`}
             />
             <StatCard
               label="Resolved"
@@ -168,11 +172,11 @@ export const AdminDashboard = () => {
               accent="teal"
             />
             <StatCard
-              label="Active Volunteers"
-              value={stats.activeVolunteers}
+              label="Active Tasks"
+              value={stats.activeAssignments ?? stats.pendingAssignments ?? 0}
               icon={Users}
               accent="slate"
-              helper={`${stats.pendingAssignments} pending tasks`}
+              helper={`${stats.activeVolunteers} volunteers`}
             />
           </div>
         )}
@@ -241,6 +245,30 @@ export const AdminDashboard = () => {
               </button>
             </div>
             <div className="text-xs text-navy-800 whitespace-pre-wrap leading-relaxed">{sitrep}</div>
+          </Card>
+        )}
+
+        {/* Priority Queue */}
+        {recentLogs.length > 0 && (
+          <Card className="p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold text-navy-800">Recent Administrative Activity</h3>
+              <Link to="/admin/audit-logs" className="text-xs font-semibold text-teal-700 hover:underline">
+                Full Audit Log →
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+              {recentLogs.slice(0, 6).map((log) => (
+                <div key={log._id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="font-mono font-bold text-navy-800">{log.action}</span>
+                    {log.reportId && <span className="ml-1.5 text-teal-700 font-mono">{log.reportId}</span>}
+                    <p className="text-[10px] text-slate-500 truncate">{log.adminName}</p>
+                  </div>
+                  <span className="text-[10px] text-slate-400 shrink-0">{formatRelativeTime(log.createdAt)}</span>
+                </div>
+              ))}
+            </div>
           </Card>
         )}
 

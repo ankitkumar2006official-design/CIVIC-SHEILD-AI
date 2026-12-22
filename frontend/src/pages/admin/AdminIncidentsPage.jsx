@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search, ShieldCheck, XCircle, UserPlus, MessageSquarePlus } from 'lucide-react';
+import { Search, ShieldCheck, XCircle, UserPlus, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { Card, Skeleton, EmptyState } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -28,6 +28,7 @@ export const AdminIncidentsPage = () => {
   const [category, setCategory] = useState('');
   const [severity, setSeverity] = useState('');
   const [verificationStatus, setVerificationStatus] = useState('');
+  const [sortBy, setSortBy] = useState('newest');
   const [sosOnly, setSosOnly] = useState(false);
   const [dupOnly, setDupOnly] = useState(false);
   const [departments, setDepartments] = useState([]);
@@ -56,6 +57,7 @@ export const AdminIncidentsPage = () => {
       if (verificationStatus) params.set('verificationStatus', verificationStatus);
       if (sosOnly) params.set('isSos', 'true');
       if (dupOnly) params.set('duplicateSuspected', 'true');
+      if (sortBy) params.set('sort', sortBy);
 
       const [incRes, volRes, deptRes] = await Promise.all([
         api.get(`/admin/incidents?${params.toString()}`),
@@ -70,7 +72,7 @@ export const AdminIncidentsPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [includeDemo, search, category, severity, verificationStatus, sosOnly, dupOnly, toast]);
+  }, [includeDemo, search, category, severity, verificationStatus, sosOnly, dupOnly, sortBy, toast]);
 
   useEffect(() => {
     load();
@@ -114,9 +116,10 @@ export const AdminIncidentsPage = () => {
   const handleVerify = async (status) => {
     if (!selected) return;
     if (status === 'Rejected' && !rejectReason.trim()) {
-      toast.error('Please enter a rejection reason.');
+      toast.error('Please enter a mandatory rejection reason.');
       return;
     }
+    if (!window.confirm(`Confirm marking ${selected.reportId} as ${status}?`)) return;
     setActing(true);
     try {
       await api.patch(`/admin/incidents/${selected._id}/verify`, {
@@ -226,6 +229,20 @@ export const AdminIncidentsPage = () => {
     }
   };
 
+  const handleReanalyze = async () => {
+    if (!selected) return;
+    setActing(true);
+    try {
+      await api.post(`/admin/incidents/${selected._id}/reanalyze`);
+      toast.success('Fresh AI analysis saved (verification status untouched).');
+      await refreshSelected(selected._id);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setActing(false);
+    }
+  };
+
   const handleAssign = async () => {
     if (!selected || !assignVolId) {
       toast.error('Select a volunteer first.');
@@ -313,6 +330,17 @@ export const AdminIncidentsPage = () => {
           >
             Duplicates
           </button>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+            aria-label="Sort incidents"
+          >
+            <option value="newest">Sort: Newest</option>
+            <option value="oldest">Sort: Oldest</option>
+            <option value="severity">Sort: Severity</option>
+            <option value="reportId">Sort: Report ID</option>
+          </select>
         </Card>
 
         <Card className="overflow-hidden">
@@ -467,6 +495,14 @@ export const AdminIncidentsPage = () => {
                     onClick={() => handleVerify('Rejected')}
                   >
                     <XCircle className="w-3.5 h-3.5" /> Reject
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={acting}
+                    onClick={handleReanalyze}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Re-run AI
                   </Button>
                 </div>
               </div>

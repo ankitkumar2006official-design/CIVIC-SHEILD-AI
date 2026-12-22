@@ -5,31 +5,42 @@ import { AuditLog } from '../models/AuditLog.js';
 import { Notification } from '../models/Notification.js';
 import { createAndEmitNotification, emitToAdmins } from '../services/notificationService.js';
 import { recordAuditLog } from '../services/auditService.js';
+import { analyzeIncidentWithAI } from '../services/groqService.js';
 
 export const getDashboardOverview = async (req, res, next) => {
   try {
     const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
 
     const [
       totalIncidents,
+      newReportsToday,
       demoIncidents,
       pendingVerification,
+      verifiedIncidents,
+      rejectedIncidents,
       criticalIncidents,
       highPriorityIncidents,
       resolvedIncidents,
       activeVolunteers,
       pendingAssignments,
+      activeAssignments,
       recentIncidents,
       recentAuditLogs,
     ] = await Promise.all([
       Incident.countDocuments(scope),
+      Incident.countDocuments({ ...scope, createdAt: { $gte: startOfToday } }),
       Incident.countDocuments({ isDemo: true }),
       Incident.countDocuments({ ...scope, verificationStatus: 'Pending' }),
+      Incident.countDocuments({ ...scope, verificationStatus: 'Verified' }),
+      Incident.countDocuments({ ...scope, verificationStatus: 'Rejected' }),
       Incident.countDocuments({ ...scope, severity: 'Critical', incidentStatus: { $nin: ['Resolved', 'Rejected'] } }),
       Incident.countDocuments({ ...scope, severity: 'High', incidentStatus: { $nin: ['Resolved', 'Rejected'] } }),
       Incident.countDocuments({ ...scope, incidentStatus: 'Resolved' }),
-      User.countDocuments({ role: 'volunteer', isActive: true, availability: { $in: ['available', 'busy'] } }),
+      User.countDocuments({ role: { $in: ['volunteer', 'responder'] }, isActive: true, availability: { $in: ['available', 'busy'] } }),
       Assignment.countDocuments({ ...scope, status: 'pending' }),
+      Assignment.countDocuments({ ...scope, status: { $in: ['pending', 'accepted', 'in_progress'] } }),
       Incident.find(scope)
         .sort({ createdAt: -1 })
         .limit(8)
@@ -41,14 +52,18 @@ export const getDashboardOverview = async (req, res, next) => {
       success: true,
       stats: {
         totalIncidents,
+        newReportsToday,
         demoIncidents,
         realIncidents: Math.max(0, totalIncidents - (req.query.includeDemo === 'false' ? 0 : demoIncidents)),
         pendingVerification,
+        verifiedIncidents,
+        rejectedIncidents,
         criticalIncidents,
         highPriorityIncidents,
         resolvedIncidents,
         activeVolunteers,
         pendingAssignments,
+        activeAssignments,
       },
       recentIncidents,
       recentAuditLogs,
@@ -89,9 +104,17 @@ export const getAdminIncidents = async (req, res, next) => {
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
 
+    const sortMap = {
+      newest: { createdAt: -1 },
+      oldest: { createdAt: 1 },
+      reportId: { reportId: 1 },
+      severity: { severity: 1, createdAt: -1 },
+    };
+    const sortSpec = sortMap[req.query.sort] || { createdAt: -1 };
+
     const [incidents, total] = await Promise.all([
       Incident.find(filter)
-        .sort({ createdAt: -1 })
+        .sort(sortSpec)
         .skip((page - 1) * limit)
         .limit(limit)
         .populate('reportedBy', 'name email phone')
@@ -118,6 +141,15 @@ export const verifyIncident = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Incident not found.' });
     }
 
+    if (verificationStatus === 'Rejected' && (!rejectionReason || !rejectionReason.trim())) {
+      return res.status(400).json({
+        success: false,
+        message: 'A rejection reason is mandatory when rejecting an incident report.',
+      });
+    }
+
+    const previousVerification = incident.verificationStatus;
+    const previousStatus = incident.incidentStatus;
     incident.verificationStatus = verificationStatus;
     incident.verifiedBy = req.user._id;
     incident.verifiedAt = new Date();
@@ -128,9 +160,19 @@ export const verifyIncident = async (req, res, next) => {
         incident.incidentStatus = 'Verified';
       }
     } else if (verificationStatus === 'Rejected') {
-      incident.rejectionReason = rejectionReason || 'Marked invalid or duplicate after review.';
+      incident.rejectionReason = rejectionReason.trim();
       incident.incidentStatus = 'Rejected';
     }
+
+    incident.timeline.push({
+      event: `Incident ${verificationStatus}`,
+      detail:
+        verificationStatus === 'Rejected'
+          ? `Reason: ${incident.rejectionReason}`
+          : note || `Verification updated from ${previousVerification} to ${verificationStatus}.`,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
 
     if (note) {
       incident.adminNotes.push({
@@ -147,7 +189,14 @@ export const verifyIncident = async (req, res, next) => {
       action: verificationStatus === 'Verified' ? 'INCIDENT_VERIFIED' : 'INCIDENT_REJECTED',
       incidentId: incident._id,
       reportId: incident.reportId,
-      details: { verificationStatus, rejectionReason: incident.rejectionReason, note },
+      details: {
+        previousVerification,
+        verificationStatus,
+        previousStatus,
+        newStatus: incident.incidentStatus,
+        rejectionReason: incident.rejectionReason,
+        note,
+      },
       isDemo: incident.isDemo,
     });
 
@@ -459,7 +508,7 @@ export const exportIncidentsCsv = async (req, res, next) => {
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="civicshield-incidents.csv"');
-    res.send([header, ...rows].join('\n'));
+    res.status(200).send([header, ...rows].join('\n'));
   } catch (err) {
     next(err);
   }
@@ -875,7 +924,7 @@ export const exportAuditLogsCsv = async (req, res, next) => {
     );
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="civicshield-audit-logs.csv"');
-    res.send([header, ...rows].join('\n'));
+    res.status(200).send([header, ...rows].join('\n'));
   } catch (err) {
     next(err);
   }
@@ -1135,6 +1184,71 @@ export const broadcastAdminNotification = async (req, res, next) => {
       success: true,
       sentCount: created.length,
       message: `Notification sent to ${created.length} user(s).`,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const reanalyzeIncidentWithAI = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+
+    const aiResult = await analyzeIncidentWithAI({
+      title: incident.title,
+      description: incident.description,
+      categoryHint: incident.category,
+      address: incident.address,
+    });
+
+    incident.aiAnalysis = {
+      category: aiResult.category,
+      severity: aiResult.severity,
+      confidence: aiResult.confidence,
+      summary: aiResult.summary,
+      translatedSummary: aiResult.translatedSummary || '',
+      detectedLanguage: aiResult.detectedLanguage || 'en',
+      assistanceRequired: aiResult.assistanceRequired || [],
+      keywords: aiResult.keywords || [],
+      explanation: aiResult.explanation || '',
+      missingInfo: aiResult.missingInfo || [],
+      verificationPriority: aiResult.verificationPriority || 'Standard',
+      recommendedSkills: aiResult.recommendedSkills || [],
+      visionSupported: Boolean(aiResult.visionSupported),
+      visionNote: aiResult.visionNote || '',
+      requiresHumanVerification: true,
+      provider: aiResult.provider,
+      model: aiResult.model || '',
+      analyzedAt: aiResult.analyzedAt || new Date(),
+      disclaimer:
+        'AI-generated preliminary assessment. Not a verified emergency confirmation or dispatch notice.',
+    };
+    incident.aiConfidence = aiResult.confidence;
+    incident.aiSummary = aiResult.summary;
+    incident.timeline.push({
+      event: 'AI Analysis Refreshed',
+      detail: `Re-analyzed via ${aiResult.provider === 'groq' ? `Groq (${aiResult.model})` : 'rule-based fallback'}. Verification status unchanged.`,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'AI_REANALYZED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { provider: aiResult.provider, model: aiResult.model, suggestedSeverity: aiResult.severity },
+      isDemo: incident.isDemo,
+    });
+
+    res.json({
+      success: true,
+      message: 'Fresh AI analysis stored (verification status untouched).',
+      incident,
     });
   } catch (err) {
     next(err);
