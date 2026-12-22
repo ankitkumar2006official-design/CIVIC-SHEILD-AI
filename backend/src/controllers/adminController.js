@@ -67,6 +67,8 @@ export const getAdminIncidents = async (req, res, next) => {
       incidentStatus,
       search,
       includeDemo,
+      isSos,
+      duplicateSuspected,
     } = req.query;
 
     const filter = {};
@@ -76,6 +78,8 @@ export const getAdminIncidents = async (req, res, next) => {
     if (incidentStatus) filter.incidentStatus = incidentStatus;
     if (includeDemo === 'false') filter.isDemo = false;
     else if (includeDemo === 'only') filter.isDemo = true;
+    if (isSos === 'true') filter.isSos = true;
+    if (duplicateSuspected === 'true') filter['relatedReports.0'] = { $exists: true };
 
     if (search && search.trim()) {
       const regex = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
@@ -91,7 +95,8 @@ export const getAdminIncidents = async (req, res, next) => {
         .skip((page - 1) * limit)
         .limit(limit)
         .populate('reportedBy', 'name email phone')
-        .populate('assignedVolunteers', 'name email availability'),
+        .populate('assignedVolunteers', 'name email availability')
+        .populate('departmentId', 'name code'),
       Incident.countDocuments(filter),
     ]);
 
@@ -567,6 +572,126 @@ export const getPriorityQueue = async (req, res, next) => {
       queue,
       note: 'Transparent heuristic priority queue for administrator review. Does not replace human triage.',
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const acknowledgeIncident = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) return res.status(404).json({ success: false, message: 'Incident not found.' });
+
+    incident.acknowledgedBy = req.user._id;
+    incident.acknowledgedAt = new Date();
+    if (incident.incidentStatus === 'Submitted') incident.incidentStatus = 'Under Review';
+    incident.timeline.push({
+      event: incident.isSos ? 'SOS Acknowledged' : 'Report Acknowledged',
+      detail: req.body?.note || 'Administrator acknowledged incoming report for immediate review.',
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: incident.isSos ? 'SOS_ACKNOWLEDGED' : 'INCIDENT_ACKNOWLEDGED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { note: req.body?.note || '' },
+      isDemo: incident.isDemo,
+    });
+
+    await createAndEmitNotification({
+      recipientId: incident.reportedBy,
+      title: `Report Acknowledged: ${incident.reportId}`,
+      message: `An administrator has acknowledged "${incident.title}" and begun review. Note: external emergency services are NOT dispatched automatically.`,
+      type: 'status_updated',
+      relatedIncidentId: incident._id,
+      relatedReportId: incident.reportId,
+      isDemo: incident.isDemo,
+    });
+
+    res.json({ success: true, message: 'Incident acknowledged.', incident });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const requestAdditionalEvidence = async (req, res, next) => {
+  try {
+    const message = String(req.body?.message || '').trim();
+    if (!message || message.length < 5) {
+      return res.status(400).json({ success: false, message: 'Describe what additional evidence is needed.' });
+    }
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) return res.status(404).json({ success: false, message: 'Incident not found.' });
+
+    incident.timeline.push({
+      event: 'Additional Evidence Requested',
+      detail: message,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    incident.adminNotes.push({
+      note: `Evidence requested: ${message}`,
+      author: req.user._id,
+      authorName: req.user.name,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'EVIDENCE_REQUESTED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { message },
+      isDemo: incident.isDemo,
+    });
+
+    await createAndEmitNotification({
+      recipientId: incident.reportedBy,
+      title: `Additional Evidence Requested: ${incident.reportId}`,
+      message,
+      type: 'status_updated',
+      relatedIncidentId: incident._id,
+      relatedReportId: incident.reportId,
+      isDemo: incident.isDemo,
+    });
+
+    res.json({ success: true, message: 'Evidence request sent to citizen.', incident });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const assignDepartment = async (req, res, next) => {
+  try {
+    const { departmentId } = req.body;
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) return res.status(404).json({ success: false, message: 'Incident not found.' });
+
+    const prevDept = incident.departmentId || null;
+    incident.departmentId = departmentId || null;
+    incident.timeline.push({
+      event: 'Department Assigned',
+      detail: departmentId ? `Assigned to department ID ${departmentId}.` : 'Department cleared.',
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'DEPARTMENT_ASSIGNED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { from: prevDept, to: departmentId || null },
+      isDemo: incident.isDemo,
+    });
+
+    const populated = await Incident.findById(incident._id).populate('departmentId', 'name code');
+    res.json({ success: true, message: 'Department updated.', incident: populated });
   } catch (err) {
     next(err);
   }

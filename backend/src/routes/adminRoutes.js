@@ -17,7 +17,15 @@ import {
   exportIncidentsCsv,
   mergeDuplicateIncident,
   getPriorityQueue,
+  acknowledgeIncident,
+  requestAdditionalEvidence,
+  assignDepartment,
 } from '../controllers/adminController.js';
+import {
+  getDepartments,
+  createDepartment,
+  updateDepartment,
+} from '../controllers/departmentController.js';
 import { protect, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import {
@@ -39,6 +47,12 @@ router.patch('/incidents/:id/severity', validate(updateSeveritySchema), updateSe
 router.post('/incidents/:id/notes', validate(addAdminNoteSchema), addAdminNote);
 router.get('/incidents/:id/recommendations', getVolunteerRecommendations);
 router.post('/incidents/:id/merge', mergeDuplicateIncident);
+router.post('/incidents/:id/acknowledge', acknowledgeIncident);
+router.post('/incidents/:id/request-evidence', requestAdditionalEvidence);
+router.patch('/incidents/:id/department', assignDepartment);
+router.get('/departments', getDepartments);
+router.post('/departments', createDepartment);
+router.patch('/departments/:id', updateDepartment);
 router.get('/priority-queue', getPriorityQueue);
 router.get('/export/csv', exportIncidentsCsv);
 router.get('/analytics', getAnalytics);

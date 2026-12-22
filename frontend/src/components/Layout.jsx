@@ -26,6 +26,7 @@ import {
   PhoneCall,
   ChevronRight,
   Activity,
+  Settings,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { NotificationBell } from './NotificationBell';
@@ -58,17 +59,19 @@ const NAV_BY_ROLE = {
     { to: '/volunteer/profile', label: 'Profile & Skills', icon: User },
   ],
   admin: [
-    { to: '/admin', label: 'Command Centre', icon: LayoutDashboard, end: true },
-    { to: '/admin/incidents', label: 'Incidents', icon: AlertTriangle },
-    { to: '/risk-intelligence', label: 'Risk Intelligence', icon: Activity },
-    { to: '/admin/analytics', label: 'Analytics & Export', icon: BarChart3 },
-    { to: '/admin/volunteers', label: 'Volunteers & Tasks', icon: ShieldCheck },
-    { to: '/facilities', label: 'Resource Directory', icon: Building2 },
-    { to: '/weather', label: 'Weather Intel', icon: CloudRain },
-    { to: '/admin/users', label: 'Users', icon: Users },
-    { to: '/admin/notifications', label: 'Broadcasts', icon: Bell },
+    { to: '/admin', label: 'Command Center', icon: LayoutDashboard, end: true },
+    { to: '/admin/incidents', label: 'Incident Verification', icon: AlertTriangle },
+    { to: '/admin/sos', label: 'SOS Control Center', icon: PhoneCall },
+    { to: '/admin/map', label: 'Live GIS Map', icon: MapPin },
+    { to: '/admin/volunteers', label: 'Response Management', icon: ShieldCheck },
+    { to: '/risk-intelligence', label: 'AI Risk Intelligence', icon: Activity },
+    { to: '/admin/users', label: 'Citizen Management', icon: Users },
+    { to: '/admin/departments', label: 'Departments', icon: Building2 },
+    { to: '/admin/analytics', label: 'Analytics & Reports', icon: BarChart3 },
+    { to: '/admin/notifications', label: 'Notifications', icon: Bell },
     { to: '/admin/audit-logs', label: 'Audit Logs', icon: History },
     { to: '/admin/demo', label: 'Demo Mode', icon: FlaskConical },
+    { to: '/admin/settings', label: 'Settings', icon: Settings },
   ],
 };
 

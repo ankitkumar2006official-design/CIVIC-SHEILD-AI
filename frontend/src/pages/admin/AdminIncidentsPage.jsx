@@ -28,6 +28,10 @@ export const AdminIncidentsPage = () => {
   const [category, setCategory] = useState('');
   const [severity, setSeverity] = useState('');
   const [verificationStatus, setVerificationStatus] = useState('');
+  const [sosOnly, setSosOnly] = useState(false);
+  const [dupOnly, setDupOnly] = useState(false);
+  const [departments, setDepartments] = useState([]);
+  const [evidenceReqMsg, setEvidenceReqMsg] = useState('');
   const [selected, setSelected] = useState(null);
 
   // Admin action form state
@@ -50,19 +54,23 @@ export const AdminIncidentsPage = () => {
       if (category) params.set('category', category);
       if (severity) params.set('severity', severity);
       if (verificationStatus) params.set('verificationStatus', verificationStatus);
+      if (sosOnly) params.set('isSos', 'true');
+      if (dupOnly) params.set('duplicateSuspected', 'true');
 
-      const [incRes, volRes] = await Promise.all([
+      const [incRes, volRes, deptRes] = await Promise.all([
         api.get(`/admin/incidents?${params.toString()}`),
         api.get('/admin/volunteers'),
+        api.get('/admin/departments').catch(() => ({ data: { departments: [] } })),
       ]);
       setIncidents(incRes.data.incidents || []);
       setVolunteers(volRes.data.volunteers || []);
+      setDepartments(deptRes.data.departments || []);
     } catch (err) {
       toast.error(getErrorMessage(err, 'Failed to load incidents.'));
     } finally {
       setLoading(false);
     }
-  }, [includeDemo, search, category, severity, verificationStatus, toast]);
+  }, [includeDemo, search, category, severity, verificationStatus, sosOnly, dupOnly, toast]);
 
   useEffect(() => {
     load();
@@ -172,6 +180,52 @@ export const AdminIncidentsPage = () => {
     }
   };
 
+  const handleAssignDept = async (departmentId) => {
+    if (!selected) return;
+    setActing(true);
+    try {
+      await api.patch(`/admin/incidents/${selected._id}/department`, { departmentId: departmentId || null });
+      toast.success('Department assignment updated.');
+      await refreshSelected(selected._id);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const handleRequestEvidence = async () => {
+    if (!selected || !evidenceReqMsg.trim()) return;
+    setActing(true);
+    try {
+      await api.post(`/admin/incidents/${selected._id}/request-evidence`, { message: evidenceReqMsg.trim() });
+      toast.success('Additional evidence request sent to citizen.');
+      setEvidenceReqMsg('');
+      await refreshSelected(selected._id);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const handleMerge = async (duplicateIncidentId) => {
+    if (!selected) return;
+    setActing(true);
+    try {
+      const { data } = await api.post(`/admin/incidents/${selected._id}/merge`, {
+        duplicateIncidentId,
+        reason: 'Linked from Incident Verification Center',
+      });
+      toast.success(data.message);
+      await refreshSelected(selected._id);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setActing(false);
+    }
+  };
+
   const handleAssign = async () => {
     if (!selected || !assignVolId) {
       toast.error('Select a volunteer first.');
@@ -241,6 +295,24 @@ export const AdminIncidentsPage = () => {
             <option value="Verified">Verified</option>
             <option value="Rejected">Rejected</option>
           </select>
+          <button
+            type="button"
+            onClick={() => setSosOnly((s) => !s)}
+            className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg border ${
+              sosOnly ? 'bg-emergency-600 text-white border-emergency-600' : 'bg-white text-slate-600 border-slate-300'
+            }`}
+          >
+            SOS Only
+          </button>
+          <button
+            type="button"
+            onClick={() => setDupOnly((d) => !d)}
+            className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg border ${
+              dupOnly ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-slate-600 border-slate-300'
+            }`}
+          >
+            Duplicates
+          </button>
         </Card>
 
         <Card className="overflow-hidden">
@@ -351,6 +423,24 @@ export const AdminIncidentsPage = () => {
                     ))}
                   </select>
                 </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Assigned Internal Department
+                  </label>
+                  <select
+                    disabled={acting}
+                    value={selected.departmentId?._id || selected.departmentId || ''}
+                    onChange={(e) => handleAssignDept(e.target.value)}
+                    className="w-full text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                  >
+                    <option value="">Unassigned</option>
+                    {departments.map((d) => (
+                      <option key={d._id} value={d._id}>
+                        {d.name} ({d.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {/* Verify / Reject */}
@@ -446,6 +536,37 @@ export const AdminIncidentsPage = () => {
                   <MessageSquarePlus className="w-3.5 h-3.5" /> Add Note
                 </Button>
               </div>
+
+              {/* Request Additional Evidence */}
+              <div className="flex gap-2">
+                <input
+                  value={evidenceReqMsg}
+                  onChange={(e) => setEvidenceReqMsg(e.target.value)}
+                  placeholder="Request additional evidence/photo from citizen…"
+                  className="flex-1 text-xs rounded-lg border border-slate-300 px-3 py-2"
+                />
+                <Button size="sm" variant="secondary" loading={acting} onClick={handleRequestEvidence}>
+                  Request Evidence
+                </Button>
+              </div>
+
+              {/* Non-destructive merge duplicate */}
+              {selected.relatedReports?.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-2.5 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold text-amber-900">Link duplicate under {selected.reportId}:</span>
+                  {selected.relatedReports.map((r) => (
+                    <Button
+                      key={r.reportId}
+                      size="sm"
+                      variant="secondary"
+                      loading={acting}
+                      onClick={() => handleMerge(r.incidentId?._id || r.incidentId)}
+                    >
+                      Merge {r.reportId}
+                    </Button>
+                  ))}
+                </div>
+              )}
             </div>
           )
         }

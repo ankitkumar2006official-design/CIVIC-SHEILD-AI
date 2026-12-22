@@ -130,6 +130,21 @@ const incidentSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
+    departmentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Department',
+      default: null,
+      index: true,
+    },
+    acknowledgedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    acknowledgedAt: {
+      type: Date,
+      default: null,
+    },
     isAnonymous: {
       type: Boolean,
       default: false,

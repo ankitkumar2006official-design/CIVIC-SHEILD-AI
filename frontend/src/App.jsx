@@ -34,6 +34,11 @@ import { AdminUsersPage } from './pages/admin/AdminUsersPage';
 import { AdminNotificationsPage } from './pages/admin/AdminNotificationsPage';
 import { AdminAuditLogPage } from './pages/admin/AdminAuditLogPage';
 import { AdminDemoModePage } from './pages/admin/AdminDemoModePage';
+import { AdminLoginPage } from './pages/admin/AdminLoginPage';
+import { AdminSosCenterPage } from './pages/admin/AdminSosCenterPage';
+import { AdminDepartmentsPage } from './pages/admin/AdminDepartmentsPage';
+import { AdminMapPage } from './pages/admin/AdminMapPage';
+import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 
 const ADMIN_ALL = ['admin', 'super_admin', 'department_admin', 'verifier'];
 const VOLUNTEER_ALL = ['volunteer', 'responder', ...ADMIN_ALL];
@@ -50,6 +55,7 @@ export default function App() {
                   {/* Public */}
                   <Route path="/" element={<LandingPage />} />
                   <Route path="/login" element={<LoginPage />} />
+                  <Route path="/admin/login" element={<AdminLoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
 
                   {/* Shared Authenticated */}
@@ -224,6 +230,38 @@ export default function App() {
                     element={
                       <ProtectedRoute allowedRoles={ADMIN_ALL}>
                         <AdminDemoModePage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/admin/sos"
+                    element={
+                      <ProtectedRoute allowedRoles={ADMIN_ALL}>
+                        <AdminSosCenterPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/admin/map"
+                    element={
+                      <ProtectedRoute allowedRoles={ADMIN_ALL}>
+                        <AdminMapPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/admin/departments"
+                    element={
+                      <ProtectedRoute allowedRoles={ADMIN_ALL}>
+                        <AdminDepartmentsPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/admin/settings"
+                    element={
+                      <ProtectedRoute allowedRoles={ADMIN_ALL}>
+                        <AdminSettingsPage />
                       </ProtectedRoute>
                     }
                   />
