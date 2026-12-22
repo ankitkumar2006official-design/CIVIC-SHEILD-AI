@@ -1,0 +1,247 @@
+import mongoose from 'mongoose';
+
+export const INCIDENT_CATEGORIES = [
+  'Flood',
+  'Fire',
+  'Road blockage',
+  'Medical emergency',
+  'Infrastructure damage',
+  'Fallen tree',
+  'Other',
+];
+
+export const SEVERITY_LEVELS = ['Critical', 'High', 'Medium', 'Low'];
+
+export const VERIFICATION_STATUSES = ['Pending', 'Verified', 'Rejected'];
+
+export const INCIDENT_STATUSES = [
+  'Submitted',
+  'Under Review',
+  'Verified',
+  'Assigned',
+  'In Progress',
+  'Resolved',
+  'Rejected',
+];
+
+const relatedReportSchema = new mongoose.Schema(
+  {
+    incidentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Incident',
+      required: true,
+    },
+    reportId: { type: String, required: true },
+    similarityScore: { type: Number, min: 0, max: 1, required: true },
+    distanceMeters: { type: Number, default: null },
+    reason: { type: String, default: '' },
+    detectionSource: {
+      type: String,
+      enum: ['groq', 'heuristic'],
+      default: 'heuristic',
+    },
+  },
+  { _id: false }
+);
+
+const incidentSchema = new mongoose.Schema(
+  {
+    reportId: {
+      type: String,
+      required: true,
+      unique: true,
+      index: true,
+    },
+    title: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 160,
+    },
+    description: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 3000,
+    },
+    language: {
+      type: String,
+      enum: ['en', 'hi', 'mixed', 'unknown'],
+      default: 'unknown',
+    },
+    category: {
+      type: String,
+      enum: INCIDENT_CATEGORIES,
+      required: true,
+      index: true,
+    },
+    coordinates: {
+      type: {
+        type: String,
+        enum: ['Point'],
+        default: 'Point',
+      },
+      coordinates: {
+        // [longitude, latitude] — ONLY stored if provided by user/GPS
+        type: [Number],
+        validate: {
+          validator: function (val) {
+            if (!val || val.length === 0) return true;
+            return (
+              val.length === 2 &&
+              typeof val[0] === 'number' &&
+              typeof val[1] === 'number' &&
+              val[0] >= -180 &&
+              val[0] <= 180 &&
+              val[1] >= -90 &&
+              val[1] <= 90
+            );
+          },
+          message: 'Coordinates must be valid [longitude, latitude] pair.',
+        },
+      },
+    },
+    coordinateSource: {
+      type: String,
+      enum: ['gps', 'map_picker', 'none'],
+      default: 'none',
+    },
+    address: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    contactDetails: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    imageUrls: {
+      type: [String],
+      default: [],
+    },
+    // Active severity shown across dashboards (starts from AI preliminary severity, overridable by admin)
+    severity: {
+      type: String,
+      enum: SEVERITY_LEVELS,
+      default: 'Medium',
+      index: true,
+    },
+    severitySource: {
+      type: String,
+      enum: ['ai_preliminary', 'admin_verified'],
+      default: 'ai_preliminary',
+    },
+    // Distinct AI-generated assessment block (never conflated with verified facts)
+    aiAnalysis: {
+      category: { type: String, enum: INCIDENT_CATEGORIES, default: null },
+      severity: { type: String, enum: SEVERITY_LEVELS, default: null },
+      confidence: { type: Number, min: 0, max: 1, default: null },
+      summary: { type: String, default: '' },
+      translatedSummary: { type: String, default: '' },
+      detectedLanguage: { type: String, default: 'en' },
+      assistanceRequired: { type: [String], default: [] },
+      keywords: { type: [String], default: [] },
+      requiresHumanVerification: { type: Boolean, default: true },
+      provider: {
+        type: String,
+        enum: ['groq', 'fallback_rules', 'unavailable'],
+        default: 'unavailable',
+      },
+      model: { type: String, default: '' },
+      analyzedAt: { type: Date, default: null },
+      disclaimer: {
+        type: String,
+        default:
+          'AI-generated preliminary assessment. Not a verified emergency confirmation or dispatch notice.',
+      },
+    },
+    aiConfidence: {
+      type: Number,
+      min: 0,
+      max: 1,
+      default: null,
+    },
+    aiSummary: {
+      type: String,
+      default: '',
+    },
+    verificationStatus: {
+      type: String,
+      enum: VERIFICATION_STATUSES,
+      default: 'Pending',
+      index: true,
+    },
+    rejectionReason: {
+      type: String,
+      default: '',
+    },
+    verifiedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    verifiedAt: {
+      type: Date,
+      default: null,
+    },
+    incidentStatus: {
+      type: String,
+      enum: INCIDENT_STATUSES,
+      default: 'Submitted',
+      index: true,
+    },
+    adminNotes: {
+      type: [
+        {
+          note: { type: String, required: true },
+          author: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+          authorName: { type: String, default: '' },
+          createdAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+    reportedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
+    assignedVolunteers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
+    relatedReports: {
+      type: [relatedReportSchema],
+      default: [],
+    },
+    isDemo: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    demoScenarioTag: {
+      type: String,
+      default: '',
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+// Geospatial index (sparse so documents without coordinates are still valid)
+incidentSchema.index({ coordinates: '2dsphere' }, { sparse: true });
+incidentSchema.index({ category: 1, createdAt: -1 });
+incidentSchema.index({ verificationStatus: 1, incidentStatus: 1 });
+// Use a non-colliding language_override so doc.language ('en' | 'hi' | 'mixed' | 'unknown')
+// does not trigger MongoDB's "language override unsupported: hi" error on Hindi reports.
+incidentSchema.index(
+  { title: 'text', description: 'text', address: 'text' },
+  { default_language: 'none', language_override: 'textIndexLanguage' }
+);
+
+export const Incident = mongoose.model('Incident', incidentSchema);

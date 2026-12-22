@@ -1,0 +1,569 @@
+import { Incident } from '../models/Incident.js';
+import { User } from '../models/User.js';
+import { Assignment } from '../models/Assignment.js';
+import { AuditLog } from '../models/AuditLog.js';
+import { Notification } from '../models/Notification.js';
+import { createAndEmitNotification, emitToAdmins } from '../services/notificationService.js';
+import { recordAuditLog } from '../services/auditService.js';
+
+export const getDashboardOverview = async (req, res, next) => {
+  try {
+    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+
+    const [
+      totalIncidents,
+      demoIncidents,
+      pendingVerification,
+      criticalIncidents,
+      highPriorityIncidents,
+      resolvedIncidents,
+      activeVolunteers,
+      pendingAssignments,
+      recentIncidents,
+      recentAuditLogs,
+    ] = await Promise.all([
+      Incident.countDocuments(scope),
+      Incident.countDocuments({ isDemo: true }),
+      Incident.countDocuments({ ...scope, verificationStatus: 'Pending' }),
+      Incident.countDocuments({ ...scope, severity: 'Critical', incidentStatus: { $nin: ['Resolved', 'Rejected'] } }),
+      Incident.countDocuments({ ...scope, severity: 'High', incidentStatus: { $nin: ['Resolved', 'Rejected'] } }),
+      Incident.countDocuments({ ...scope, incidentStatus: 'Resolved' }),
+      User.countDocuments({ role: 'volunteer', isActive: true, availability: { $in: ['available', 'busy'] } }),
+      Assignment.countDocuments({ ...scope, status: 'pending' }),
+      Incident.find(scope)
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .populate('reportedBy', 'name email'),
+      AuditLog.find(scope).sort({ createdAt: -1 }).limit(10),
+    ]);
+
+    res.json({
+      success: true,
+      stats: {
+        totalIncidents,
+        demoIncidents,
+        realIncidents: Math.max(0, totalIncidents - (req.query.includeDemo === 'false' ? 0 : demoIncidents)),
+        pendingVerification,
+        criticalIncidents,
+        highPriorityIncidents,
+        resolvedIncidents,
+        activeVolunteers,
+        pendingAssignments,
+      },
+      recentIncidents,
+      recentAuditLogs,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getAdminIncidents = async (req, res, next) => {
+  try {
+    const {
+      category,
+      severity,
+      verificationStatus,
+      incidentStatus,
+      search,
+      includeDemo,
+    } = req.query;
+
+    const filter = {};
+    if (category) filter.category = category;
+    if (severity) filter.severity = severity;
+    if (verificationStatus) filter.verificationStatus = verificationStatus;
+    if (incidentStatus) filter.incidentStatus = incidentStatus;
+    if (includeDemo === 'false') filter.isDemo = false;
+    else if (includeDemo === 'only') filter.isDemo = true;
+
+    if (search && search.trim()) {
+      const regex = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ reportId: regex }, { title: regex }, { description: regex }, { address: regex }];
+    }
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+
+    const [incidents, total] = await Promise.all([
+      Incident.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate('reportedBy', 'name email phone')
+        .populate('assignedVolunteers', 'name email availability'),
+      Incident.countDocuments(filter),
+    ]);
+
+    res.json({
+      success: true,
+      incidents,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const verifyIncident = async (req, res, next) => {
+  try {
+    const { verificationStatus, rejectionReason, note } = req.body;
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+
+    incident.verificationStatus = verificationStatus;
+    incident.verifiedBy = req.user._id;
+    incident.verifiedAt = new Date();
+
+    if (verificationStatus === 'Verified') {
+      incident.rejectionReason = '';
+      if (incident.incidentStatus === 'Submitted' || incident.incidentStatus === 'Under Review') {
+        incident.incidentStatus = 'Verified';
+      }
+    } else if (verificationStatus === 'Rejected') {
+      incident.rejectionReason = rejectionReason || 'Marked invalid or duplicate after review.';
+      incident.incidentStatus = 'Rejected';
+    }
+
+    if (note) {
+      incident.adminNotes.push({
+        note,
+        author: req.user._id,
+        authorName: req.user.name,
+      });
+    }
+
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: verificationStatus === 'Verified' ? 'INCIDENT_VERIFIED' : 'INCIDENT_REJECTED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { verificationStatus, rejectionReason: incident.rejectionReason, note },
+      isDemo: incident.isDemo,
+    });
+
+    await createAndEmitNotification({
+      recipientId: incident.reportedBy,
+      title: `Report ${verificationStatus}: ${incident.reportId}`,
+      message:
+        verificationStatus === 'Verified'
+          ? `Your report "${incident.title}" has been verified by the CivicShield AI command centre.`
+          : `Your report "${incident.title}" was rejected. Reason: ${incident.rejectionReason}`,
+      type: verificationStatus === 'Verified' ? 'incident_verified' : 'incident_rejected',
+      relatedIncidentId: incident._id,
+      relatedReportId: incident.reportId,
+      isDemo: incident.isDemo,
+    });
+
+    emitToAdmins('incident:updated', {
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      verificationStatus,
+      incidentStatus: incident.incidentStatus,
+    });
+
+    res.json({
+      success: true,
+      message: `Incident marked as ${verificationStatus}.`,
+      incident,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateSeverity = async (req, res, next) => {
+  try {
+    const { severity, note } = req.body;
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+
+    const previous = incident.severity;
+    incident.severity = severity;
+    incident.severitySource = 'admin_verified';
+    if (note) {
+      incident.adminNotes.push({
+        note: `Severity changed ${previous} → ${severity}: ${note}`,
+        author: req.user._id,
+        authorName: req.user.name,
+      });
+    }
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'SEVERITY_UPDATED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { from: previous, to: severity, note },
+      isDemo: incident.isDemo,
+    });
+
+    emitToAdmins('incident:updated', {
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      severity,
+    });
+
+    res.json({
+      success: true,
+      message: `Severity updated to ${severity}.`,
+      incident,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const addAdminNote = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+
+    incident.adminNotes.push({
+      note: req.body.note,
+      author: req.user._id,
+      authorName: req.user.name,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'ADMIN_NOTE_ADDED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { note: req.body.note },
+      isDemo: incident.isDemo,
+    });
+
+    res.json({
+      success: true,
+      message: 'Administrator note added.',
+      incident,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getAnalytics = async (req, res, next) => {
+  try {
+    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+
+    const [bySeverity, byCategory, byStatus, byVerification, dailyTrend] = await Promise.all([
+      Incident.aggregate([
+        { $match: scope },
+        { $group: { _id: '$severity', count: { $sum: 1 } } },
+        { $project: { _id: 0, name: '$_id', count: 1 } },
+      ]),
+      Incident.aggregate([
+        { $match: scope },
+        { $group: { _id: '$category', count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+        { $project: { _id: 0, name: '$_id', count: 1 } },
+      ]),
+      Incident.aggregate([
+        { $match: scope },
+        { $group: { _id: '$incidentStatus', count: { $sum: 1 } } },
+        { $project: { _id: 0, name: '$_id', count: 1 } },
+      ]),
+      Incident.aggregate([
+        { $match: scope },
+        { $group: { _id: '$verificationStatus', count: { $sum: 1 } } },
+        { $project: { _id: 0, name: '$_id', count: 1 } },
+      ]),
+      Incident.aggregate([
+        { $match: { ...scope, createdAt: { $gte: new Date(Date.now() - 7 * 86400000) } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+        { $project: { _id: 0, date: '$_id', count: 1 } },
+      ]),
+    ]);
+
+    res.json({
+      success: true,
+      analytics: {
+        bySeverity,
+        byCategory,
+        byStatus,
+        byVerification,
+        dailyTrend,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getVolunteers = async (_req, res, next) => {
+  try {
+    const volunteers = await User.find({ role: 'volunteer' })
+      .sort({ createdAt: -1 })
+      .select('-passwordHash');
+
+    const assignmentStats = await Assignment.aggregate([
+      {
+        $group: {
+          _id: { volunteerId: '$volunteerId', status: '$status' },
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+
+    const statsMap = {};
+    for (const row of assignmentStats) {
+      const id = row._id.volunteerId.toString();
+      if (!statsMap[id]) statsMap[id] = { pending: 0, active: 0, completed: 0 };
+      if (row._id.status === 'pending') statsMap[id].pending += row.count;
+      else if (['accepted', 'in_progress'].includes(row._id.status)) statsMap[id].active += row.count;
+      else if (row._id.status === 'completed') statsMap[id].completed += row.count;
+    }
+
+    res.json({
+      success: true,
+      volunteers: volunteers.map((v) => ({
+        ...v.toSafeJSON(),
+        assignmentCounts: statsMap[v._id.toString()] || { pending: 0, active: 0, completed: 0 },
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getUsers = async (req, res, next) => {
+  try {
+    const filter = {};
+    if (req.query.role) filter.role = req.query.role;
+
+    const users = await User.find(filter).sort({ createdAt: -1 }).select('-passwordHash');
+    res.json({
+      success: true,
+      users: users.map((u) => u.toSafeJSON()),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const toggleUserStatus = async (req, res, next) => {
+  try {
+    const { isActive } = req.body;
+    const target = await User.findById(req.params.id);
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+    if (target._id.toString() === req.user._id.toString()) {
+      return res.status(400).json({ success: false, message: 'You cannot deactivate your own admin account.' });
+    }
+
+    target.isActive = isActive;
+    await target.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: isActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+      details: { targetUserId: target._id, targetEmail: target.email, role: target.role },
+    });
+
+    res.json({
+      success: true,
+      message: `User ${isActive ? 'activated' : 'deactivated'}.`,
+      user: target.toSafeJSON(),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const createAssignment = async (req, res, next) => {
+  try {
+    const { incidentId, volunteerId, taskType, notes } = req.body;
+
+    const [incident, volunteer] = await Promise.all([
+      Incident.findById(incidentId),
+      User.findOne({ _id: volunteerId, role: 'volunteer', isActive: true }),
+    ]);
+
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+    if (!volunteer) {
+      return res.status(404).json({ success: false, message: 'Active volunteer not found.' });
+    }
+
+    const existing = await Assignment.findOne({
+      incidentId,
+      volunteerId,
+      status: { $in: ['pending', 'accepted', 'in_progress'] },
+    });
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        message: 'This volunteer already has an active or pending assignment for this incident.',
+      });
+    }
+
+    const assignment = await Assignment.create({
+      incidentId,
+      volunteerId,
+      assignedBy: req.user._id,
+      taskType: taskType || 'Safe Community Support & Situation Assessment',
+      notes,
+      status: 'pending',
+      isDemo: incident.isDemo,
+    });
+
+    if (!incident.assignedVolunteers.some((v) => v.toString() === volunteer._id.toString())) {
+      incident.assignedVolunteers.push(volunteer._id);
+    }
+    if (['Submitted', 'Under Review', 'Verified'].includes(incident.incidentStatus)) {
+      incident.incidentStatus = 'Assigned';
+    }
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'VOLUNTEER_ASSIGNED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: {
+        volunteerId: volunteer._id,
+        volunteerName: volunteer.name,
+        taskType: assignment.taskType,
+      },
+      isDemo: incident.isDemo,
+    });
+
+    await createAndEmitNotification({
+      recipientId: volunteer._id,
+      title: `New Assignment: ${incident.reportId}`,
+      message: `You were assigned to "${incident.title}" (${assignment.taskType}). Review safety guidelines before accepting.`,
+      type: 'incident_assigned',
+      relatedIncidentId: incident._id,
+      relatedReportId: incident.reportId,
+      isDemo: incident.isDemo,
+    });
+
+    await createAndEmitNotification({
+      recipientId: incident.reportedBy,
+      title: `Volunteer Assigned: ${incident.reportId}`,
+      message: `A community volunteer has been requested to assist with your report "${incident.title}".`,
+      type: 'incident_assigned',
+      relatedIncidentId: incident._id,
+      relatedReportId: incident.reportId,
+      isDemo: incident.isDemo,
+    });
+
+    emitToAdmins('assignment:created', {
+      assignmentId: assignment._id,
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      volunteerName: volunteer.name,
+    });
+
+    const populated = await Assignment.findById(assignment._id)
+      .populate('incidentId', 'reportId title category severity address coordinates incidentStatus isDemo')
+      .populate('volunteerId', 'name email phone skills availability');
+
+    res.status(201).json({
+      success: true,
+      message: `Assignment request sent to ${volunteer.name}.`,
+      assignment: populated,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getAdminAssignments = async (req, res, next) => {
+  try {
+    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+    if (req.query.status) scope.status = req.query.status;
+
+    const assignments = await Assignment.find(scope)
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .populate('incidentId', 'reportId title category severity address incidentStatus verificationStatus isDemo')
+      .populate('volunteerId', 'name email phone skills availability')
+      .populate('assignedBy', 'name email');
+
+    res.json({
+      success: true,
+      assignments,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getAuditLogs = async (req, res, next) => {
+  try {
+    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+    const logs = await AuditLog.find(scope)
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .populate('adminId', 'name email');
+
+    res.json({
+      success: true,
+      logs,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const broadcastAdminNotification = async (req, res, next) => {
+  try {
+    const { title, message, targetRole } = req.body;
+    if (!title || !message) {
+      return res.status(400).json({ success: false, message: 'Title and message are required.' });
+    }
+
+    const userFilter = { isActive: true };
+    if (targetRole && ['citizen', 'volunteer', 'admin'].includes(targetRole)) {
+      userFilter.role = targetRole;
+    }
+    const recipients = await User.find(userFilter).select('_id');
+    if (!recipients.length) {
+      return res.json({ success: true, sentCount: 0, message: 'No matching recipients found.' });
+    }
+
+    const created = await Notification.insertMany(
+      recipients.map((u) => ({
+        recipientId: u._id,
+        title,
+        message,
+        type: 'system',
+      }))
+    );
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'NOTIFICATION_BROADCAST',
+      details: { title, targetRole: targetRole || 'all', sentCount: created.length },
+    });
+
+    res.status(201).json({
+      success: true,
+      sentCount: created.length,
+      message: `Notification sent to ${created.length} user(s).`,
+    });
+  } catch (err) {
+    next(err);
+  }
+};

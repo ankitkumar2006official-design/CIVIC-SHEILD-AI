@@ -1,0 +1,444 @@
+import { z } from 'zod';
+import { env } from '../config/env.js';
+import { INCIDENT_CATEGORIES, SEVERITY_LEVELS } from '../models/Incident.js';
+
+const aiClassificationSchema = z.object({
+  category: z.enum(INCIDENT_CATEGORIES),
+  severity: z.enum(SEVERITY_LEVELS),
+  confidence: z.number().min(0).max(1),
+  summary: z.string().min(5).max(400),
+  translatedSummary: z.string().max(400).optional().default(''),
+  detectedLanguage: z.enum(['en', 'hi', 'mixed']).optional().default('en'),
+  assistanceRequired: z.array(z.string().max(100)).max(6).default([]),
+  keywords: z.array(z.string().max(50)).max(10).default([]),
+  requiresHumanVerification: z.boolean().default(true),
+});
+
+const aiDuplicateComparisonSchema = z.object({
+  matches: z.array(
+    z.object({
+      reportId: z.string(),
+      similarityScore: z.number().min(0).max(1),
+      reason: z.string().max(240),
+    })
+  ),
+});
+
+const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+
+const hasGroqKey = () => Boolean(env.GROQ_API_KEY && env.GROQ_API_KEY.trim().length > 10);
+
+const detectLanguageHeuristic = (text) => {
+  const hasDevanagari = /[\u0900-\u097F]/.test(text);
+  const hasLatin = /[a-zA-Z]{2,}/.test(text);
+  if (hasDevanagari && hasLatin) return 'mixed';
+  if (hasDevanagari) return 'hi';
+  return 'en';
+};
+
+const callGroqChat = async ({ messages, temperature = 0.2, jsonMode = false, maxTokens = 1500 }) => {
+  if (!hasGroqKey()) {
+    throw new Error('GROQ_API_KEY_MISSING');
+  }
+
+  const sendRequest = async (useJsonFormat) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const body = {
+        model: env.GROQ_MODEL,
+        messages,
+        temperature,
+        max_tokens: maxTokens,
+      };
+      if (useJsonFormat) {
+        body.response_format = { type: 'json_object' };
+      }
+
+      const response = await fetch(GROQ_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${env.GROQ_API_KEY}`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        const err = new Error(`Groq API error (${response.status}): ${errText.slice(0, 260)}`);
+        err.status = response.status;
+        err.body = errText;
+        throw err;
+      }
+
+      const data = await response.json();
+      const content = data?.choices?.[0]?.message?.content;
+      if (!content) {
+        throw new Error('Groq returned empty response');
+      }
+      return content;
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+
+  try {
+    return await sendRequest(jsonMode);
+  } catch (err) {
+    // Reasoning models can occasionally fail Groq's strict server-side JSON validator
+    // on multilingual text; retry once without response_format and validate via Zod locally.
+    if (jsonMode && err.status === 400 && String(err.body || '').includes('json_validate_failed')) {
+      console.warn('[AI] Retrying Groq request without strict json_object response_format...');
+      return await sendRequest(false);
+    }
+    throw err;
+  }
+};
+
+const extractJsonObject = (raw) => {
+  const trimmed = raw.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const match = trimmed.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error('Could not extract JSON from AI response');
+    return JSON.parse(match[0]);
+  }
+};
+
+/**
+ * Transparent rule-based fallback used ONLY when GROQ_API_KEY is absent or Groq fails.
+ * Always marks provider as 'fallback_rules' so UI distinguishes it honestly.
+ */
+const runFallbackClassification = ({ title = '', description = '', categoryHint }) => {
+  const text = `${title} ${description}`.toLowerCase();
+  const detectedLanguage = detectLanguageHeuristic(`${title} ${description}`);
+
+  const categoryRules = [
+    {
+      category: 'Flood',
+      terms: ['flood', 'waterlog', 'water logging', 'submerged', 'inundat', 'drain overflow', 'heavy rain', 'बाढ़', 'जलभराव', 'पानी भर', 'बारिश'],
+      assistance: ['Water level assessment', 'Drainage clearance alert', 'Resident evacuation assessment'],
+    },
+    {
+      category: 'Fire',
+      terms: ['fire', 'smoke', 'flame', 'burn', 'short circuit', 'blast', 'explosion', 'आग', 'धुआं', 'जल रहा'],
+      assistance: ['Immediate official fire-service alert advisory', 'Crowd perimeter guidance', 'Utility isolation check'],
+    },
+    {
+      category: 'Medical emergency',
+      terms: ['medical', 'ambulance', 'unconscious', 'bleeding', 'heart', 'injured', 'accident', 'fracture', 'cardiac', 'घायल', 'बेहोश', 'एम्बुलेंस', 'चिकित्सा', 'दिल'],
+      assistance: ['Official ambulance advisory', 'Scene clearance & directions', 'Basic first-aid qualified check'],
+    },
+    {
+      category: 'Fallen tree',
+      terms: ['fallen tree', 'tree fell', 'uprooted', 'branch fell', 'tree block', 'पेड़ गिर', 'पेड़ टूटा'],
+      assistance: ['Road detour signage', 'Municipal tree-clearing assessment', 'Powerline hazard check'],
+    },
+    {
+      category: 'Road blockage',
+      terms: ['road block', 'blocked road', 'traffic jam', 'landslide', 'debris', 'pothole', 'collapsed wall', 'सड़क बंद', 'रास्ता बंद', 'मलबा', 'जाम'],
+      assistance: ['Traffic diversion advisory', 'Hazard coning & warning', 'Road clearance coordination'],
+    },
+    {
+      category: 'Infrastructure damage',
+      terms: ['bridge', 'pole', 'wire', 'electric', 'pipe burst', 'sinkhole', 'crack', 'building', 'collapsed', 'sewage', 'transformer', 'बिजली', 'तार', 'पाइप', 'पुल', 'इमारत', 'गड्ढा'],
+      assistance: ['Utility hazard perimeter', 'Engineering inspection request', 'Resident warning notification'],
+    },
+  ];
+
+  let matched = null;
+  let bestHits = 0;
+  for (const rule of categoryRules) {
+    const hits = rule.terms.filter((t) => text.includes(t)).length;
+    if (hits > bestHits) {
+      bestHits = hits;
+      matched = rule;
+    }
+  }
+
+  const category = matched?.category || categoryHint || 'Other';
+
+  const criticalTerms = [
+    'trapped', 'unconscious', 'life threatening', 'major fire', 'explosion', 'collapsed',
+    'chest pain', 'severe bleeding', 'submerged house', 'electrocution', 'live wire',
+    'फंसे', 'बेहोश', 'गंभीर', 'धमाका', 'इमारत गिरी', 'भीषण आग',
+  ];
+  const highTerms = [
+    'fire', 'smoke', 'flood', 'rising water', 'injured', 'accident', 'blocked ambulance',
+    'burst pipe', 'gas leak', 'knee deep', 'waist deep', 'आग', 'बाढ़', 'जलभराव', 'घायल', 'गैस रिसाव',
+  ];
+  const lowTerms = ['minor', 'small', 'slow', 'pothole', 'branch', 'garbage', 'street light', 'हल्का', 'छोटा'];
+
+  let severity = 'Medium';
+  if (criticalTerms.some((t) => text.includes(t))) {
+    severity = 'Critical';
+  } else if (highTerms.some((t) => text.includes(t)) || ['Fire', 'Medical emergency'].includes(category)) {
+    severity = 'High';
+  } else if (lowTerms.some((t) => text.includes(t))) {
+    severity = 'Low';
+  }
+
+  // Extract clean keywords
+  const stopwords = new Set(['the', 'and', 'for', 'with', 'near', 'from', 'that', 'this', 'have', 'has', 'are', 'was', 'were', 'been', 'into', 'over', 'area', 'there', 'very']);
+  const rawTokens = `${title} ${description}`
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 3 && !stopwords.has(w));
+  const keywords = [...new Set(rawTokens)].slice(0, 6);
+
+  const summaryBase = title.trim() || description.trim().slice(0, 140);
+  const summary =
+    detectedLanguage === 'hi'
+      ? `Preliminary report (Hindi original preserved): ${summaryBase.slice(0, 120)}. Category assessed as ${category} (${severity} priority).`
+      : `${category} incident reported: ${summaryBase.slice(0, 140)}${summaryBase.length > 140 ? '…' : ''}`;
+
+  const translatedSummary =
+    detectedLanguage === 'hi' || detectedLanguage === 'mixed'
+      ? `Detected ${detectedLanguage === 'hi' ? 'Hindi' : 'bilingual Hindi/English'} report classified under ${category} (${severity} preliminary severity). Review original description for full detail.`
+      : '';
+
+  return {
+    category,
+    severity,
+    confidence: Number((matched ? Math.min(0.72, 0.48 + bestHits * 0.08) : 0.35).toFixed(2)),
+    summary,
+    translatedSummary,
+    detectedLanguage,
+    assistanceRequired:
+      matched?.assistance || ['Human verification assessment', 'Local situation check'],
+    keywords: keywords.length ? keywords : [category.toLowerCase()],
+    requiresHumanVerification: true,
+    provider: 'fallback_rules',
+    model: 'rule-based-fallback-v1',
+    analyzedAt: new Date(),
+  };
+};
+
+export const analyzeIncidentWithAI = async ({ title = '', description = '', categoryHint, address = '' }) => {
+  if (!hasGroqKey()) {
+    return runFallbackClassification({ title, description, categoryHint });
+  }
+
+  const systemPrompt = `You are the incident triage engine for CivicShield AI, a community emergency intelligence platform.
+Analyse the citizen report (which may be in English, Hindi, or mixed Hindi/English).
+Return ONLY a valid JSON object matching this exact schema:
+{
+  "category": one of ${JSON.stringify(INCIDENT_CATEGORIES)},
+  "severity": one of ${JSON.stringify(SEVERITY_LEVELS)},
+  "confidence": number between 0 and 1 (classification confidence ONLY, NOT real-world severity),
+  "summary": concise 1-sentence English summary (<= 220 chars) for administrators,
+  "translatedSummary": if original text contains Hindi, provide English normalised translation summary; otherwise empty string "",
+  "detectedLanguage": "en" | "hi" | "mixed",
+  "assistanceRequired": array of 2-4 cautious, non-assumptive assessment/support items (e.g. "Evacuation assessment", "Water rescue assessment"),
+  "keywords": array of 3-6 concise lowercase keywords,
+  "requiresHumanVerification": true
+}
+Rules:
+- Never claim emergency services have been dispatched.
+- Do not confuse AI confidence with emergency severity.
+- Always set requiresHumanVerification to true.
+- Preserve accuracy: do not invent addresses or casualties not stated in the report.`;
+
+  const userPrompt = `Title: ${title || 'Not provided'}
+User-selected category: ${categoryHint || 'Not provided'}
+Location description: ${address || 'Not provided'}
+Report description: ${description}`;
+
+  try {
+    const raw = await callGroqChat({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature: 0.1,
+      jsonMode: true,
+      maxTokens: 1500,
+    });
+
+    const parsedJson = extractJsonObject(raw);
+    const validated = aiClassificationSchema.parse(parsedJson);
+
+    return {
+      ...validated,
+      requiresHumanVerification: true,
+      provider: 'groq',
+      model: env.GROQ_MODEL,
+      analyzedAt: new Date(),
+    };
+  } catch (err) {
+    console.warn('[AI] Groq classification unavailable, falling back to rules:', err.message);
+    const fallback = runFallbackClassification({ title, description, categoryHint });
+    return {
+      ...fallback,
+      fallbackReason: err.message,
+    };
+  }
+};
+
+export const compareDuplicatesWithAI = async ({ newReport, candidates }) => {
+  if (!hasGroqKey() || !candidates.length) {
+    return null;
+  }
+
+  const candidatePayload = candidates.slice(0, 8).map((c) => ({
+    reportId: c.reportId,
+    category: c.category,
+    title: c.title,
+    description: c.description.slice(0, 300),
+    address: c.address,
+    distanceMeters: c.distanceMeters,
+    createdAt: c.createdAt,
+  }));
+
+  const systemPrompt = `You compare a newly submitted emergency report against nearby recent reports to flag POSSIBLE duplicates (never delete, only link for human verification).
+Reports may be in English or Hindi.
+Return ONLY valid JSON:
+{
+  "matches": [
+    {
+      "reportId": "string matching candidate reportId",
+      "similarityScore": number 0..1,
+      "reason": "short factual reason (<=160 chars)"
+    }
+  ]
+}
+Only include candidates with similarityScore >= 0.45.`;
+
+  try {
+    const raw = await callGroqChat({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            newReport: {
+              category: newReport.category,
+              title: newReport.title,
+              description: newReport.description.slice(0, 500),
+              address: newReport.address,
+            },
+            candidates: candidatePayload,
+          }),
+        },
+      ],
+      temperature: 0.1,
+      jsonMode: true,
+      maxTokens: 1500,
+    });
+
+    const parsed = aiDuplicateComparisonSchema.parse(extractJsonObject(raw));
+    const allowedIds = new Set(candidates.map((c) => c.reportId));
+    return parsed.matches.filter((m) => allowedIds.has(m.reportId) && m.similarityScore >= 0.45);
+  } catch (err) {
+    console.warn('[AI] Groq duplicate comparison unavailable:', err.message);
+    return null;
+  }
+};
+
+export const answerAdminAssistantQuestion = async ({ question, contextData }) => {
+  // Grounded deterministic summary for fallback mode
+  const buildDeterministicAnswer = () => {
+    const q = question.toLowerCase();
+    const { totals, awaitingVerification, topAreas, pendingAssignments, todayIncidents } = contextData;
+
+    if (q.includes('today') || q.includes('summari')) {
+      return `Based on live database records (${totals.total} total incidents; ${totals.demoCount} marked as simulated demo):\n• Reported today: ${todayIncidents.length}\n• Pending verification: ${totals.pendingVerification}\n• Critical / High priority: ${totals.critical} critical, ${totals.high} high\n• Resolved: ${totals.resolved}\n• Pending volunteer assignments: ${pendingAssignments}` +
+        (todayIncidents.length
+          ? `\n\nToday's reports:\n${todayIncidents
+              .slice(0, 5)
+              .map((i) => `- [${i.reportId}] ${i.title} (${i.category}, ${i.severity}, ${i.verificationStatus})${i.isDemo ? ' [DEMO]' : ''}`)
+              .join('\n')}`
+          : '\n\nNo incidents have been submitted today.');
+    }
+
+    if (q.includes('verif') || q.includes('awaiting') || q.includes('pending')) {
+      if (q.includes('assign') || q.includes('volunteer')) {
+        return `There are currently ${pendingAssignments} pending volunteer assignment(s) awaiting acceptance or action, and ${totals.pendingVerification} incident report(s) awaiting administrator verification.`;
+      }
+      if (!awaitingVerification.length) {
+        return 'There are currently 0 incidents awaiting verification in the database.';
+      }
+      return `There are ${totals.pendingVerification} incident(s) awaiting verification. Most recent:\n${awaitingVerification
+        .slice(0, 6)
+        .map((i) => `- [${i.reportId}] ${i.title} — ${i.category} (${i.severity} preliminary)${i.isDemo ? ' [DEMO]' : ''}`)
+        .join('\n')}`;
+    }
+
+    if (q.includes('area') || q.includes('location') || q.includes('where') || q.includes('highest')) {
+      if (!topAreas.length) {
+        return 'No location/area counts are currently available in the database.';
+      }
+      return `Areas with the highest number of recorded reports (from stored database records):\n${topAreas
+        .map((a, idx) => `${idx + 1}. ${a.area || 'Unspecified location'} — ${a.count} report(s)`)
+        .join('\n')}`;
+    }
+
+    if (q.includes('volunteer') || q.includes('assignment')) {
+      return `Volunteer coordination summary (from database):\n• Active/registered volunteers: ${totals.volunteers}\n• Available volunteers: ${totals.availableVolunteers}\n• Pending assignments awaiting response: ${pendingAssignments}\n• In-progress/accepted assignments: ${contextData.activeAssignments}`;
+    }
+
+    return `Live CivicShield AI snapshot (from MongoDB records):\n• Total incidents: ${totals.total} (${totals.demoCount} demo, ${totals.total - totals.demoCount} real)\n• Pending verification: ${totals.pendingVerification}\n• Critical: ${totals.critical} | High: ${totals.high}\n• Resolved: ${totals.resolved}\n• Volunteers: ${totals.volunteers} (${totals.availableVolunteers} available)\n• Pending assignments: ${pendingAssignments}\n\nNote: Running in deterministic data-grounded fallback mode because GROQ_API_KEY is not configured.`;
+  };
+
+  if (!hasGroqKey()) {
+    return {
+      answer: buildDeterministicAnswer(),
+      provider: 'fallback_rules',
+      model: 'db-grounded-fallback-v1',
+      dataScope: contextData.dataScope,
+      generatedAt: new Date(),
+    };
+  }
+
+  const systemPrompt = `You are the CivicShield AI Administrator Assistant.
+Answer the admin's question using ONLY the JSON database snapshot provided below.
+STRICT RULES:
+1. NEVER invent, guess, or extrapolate numbers, report IDs, areas, or statuses not present in the snapshot.
+2. Always state clearly when counts include simulated [DEMO] records.
+3. Never claim emergency services have been dispatched.
+4. Clearly distinguish AI preliminary severity from admin-verified status.
+5. Keep answers concise, structured with short bullets, and directly actionable.`;
+
+  try {
+    const answer = await callGroqChat({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: `Database Snapshot (JSON):\n${JSON.stringify(contextData)}\n\nAdmin Question: ${question}`,
+        },
+      ],
+      temperature: 0.15,
+      jsonMode: false,
+      maxTokens: 1200,
+    });
+
+    return {
+      answer: answer.trim(),
+      provider: 'groq',
+      model: env.GROQ_MODEL,
+      dataScope: contextData.dataScope,
+      generatedAt: new Date(),
+    };
+  } catch (err) {
+    console.warn('[AI] Groq assistant unavailable, falling back:', err.message);
+    return {
+      answer: buildDeterministicAnswer(),
+      provider: 'fallback_rules',
+      model: 'db-grounded-fallback-v1',
+      fallbackReason: err.message,
+      dataScope: contextData.dataScope,
+      generatedAt: new Date(),
+    };
+  }
+};
+
+export const getAiStatus = () => ({
+  groqConfigured: hasGroqKey(),
+  model: env.GROQ_MODEL,
+  mode: hasGroqKey() ? 'groq' : 'fallback_rules',
+});

@@ -1,0 +1,445 @@
+import crypto from 'crypto';
+import { Incident, INCIDENT_STATUSES } from '../models/Incident.js';
+import { analyzeIncidentWithAI } from '../services/groqService.js';
+import { detectPotentialDuplicates } from '../services/duplicateService.js';
+import {
+  createAndEmitNotification,
+  emitToAdmins,
+  notifyAllAdmins,
+} from '../services/notificationService.js';
+import { recordAuditLog } from '../services/auditService.js';
+
+const generateReportId = (isDemo = false) => {
+  const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+  const rand = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return isDemo ? `CS-DEMO-${datePart}-${rand}` : `CS-${datePart}-${rand}`;
+};
+
+const parsePagination = (query) => {
+  const page = Math.max(1, Number(query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+  return { page, limit, skip: (page - 1) * limit };
+};
+
+export const createIncident = async (req, res, next) => {
+  try {
+    const {
+      title,
+      category,
+      description,
+      address,
+      contactDetails,
+      latitude,
+      longitude,
+      coordinateSource,
+      isDemo,
+    } = req.body;
+
+    const imageUrls = (req.files || []).map((file) => `/uploads/${file.filename}`);
+
+    const hasCoords =
+      typeof latitude === 'number' &&
+      !Number.isNaN(latitude) &&
+      typeof longitude === 'number' &&
+      !Number.isNaN(longitude);
+
+    const coordsPair = hasCoords ? [longitude, latitude] : null;
+    const reportId = generateReportId(Boolean(isDemo));
+
+    // Step 1: Save original report first so citizen data is never lost if AI times out
+    const incident = await Incident.create({
+      reportId,
+      title,
+      category,
+      description,
+      address: address || '',
+      contactDetails: contactDetails || '',
+      imageUrls,
+      ...(hasCoords
+        ? {
+            coordinates: { type: 'Point', coordinates: coordsPair },
+            coordinateSource: coordinateSource === 'gps' ? 'gps' : 'map_picker',
+          }
+        : {
+            coordinateSource: 'none',
+          }),
+      severity: 'Medium',
+      severitySource: 'ai_preliminary',
+      verificationStatus: 'Pending',
+      incidentStatus: 'Submitted',
+      reportedBy: req.user._id,
+      isDemo: Boolean(isDemo),
+    });
+
+    // Step 2: Run AI analysis (Groq API with transparent fallback)
+    const aiResult = await analyzeIncidentWithAI({
+      title,
+      description,
+      categoryHint: category,
+      address,
+    });
+
+    // Step 3: Run duplicate detection (geospatial + category + time + text/AI)
+    const duplicates = await detectPotentialDuplicates({
+      excludeId: incident._id,
+      title,
+      description,
+      category: aiResult.category || category,
+      coordinates: coordsPair,
+      address,
+      isDemo: Boolean(isDemo),
+    });
+
+    // Step 4: Save AI analysis & candidate duplicate links (never deleting reports)
+    incident.aiAnalysis = {
+      category: aiResult.category,
+      severity: aiResult.severity,
+      confidence: aiResult.confidence,
+      summary: aiResult.summary,
+      translatedSummary: aiResult.translatedSummary || '',
+      detectedLanguage: aiResult.detectedLanguage || 'en',
+      assistanceRequired: aiResult.assistanceRequired || [],
+      keywords: aiResult.keywords || [],
+      requiresHumanVerification: true,
+      provider: aiResult.provider,
+      model: aiResult.model || '',
+      analyzedAt: aiResult.analyzedAt || new Date(),
+      disclaimer:
+        'AI-generated preliminary assessment. Not a verified emergency confirmation or dispatch notice.',
+    };
+    incident.language = aiResult.detectedLanguage || 'unknown';
+    incident.severity = aiResult.severity || 'Medium';
+    incident.aiConfidence = aiResult.confidence;
+    incident.aiSummary = aiResult.summary;
+    incident.relatedReports = duplicates;
+    await incident.save();
+
+    // Step 5: Notify admins in real-time & persist notification
+    await notifyAllAdmins({
+      title: `${aiResult.severity} Report: ${category}${isDemo ? ' [DEMO]' : ''}`,
+      message: `${reportId} — ${title}. Awaiting human verification.${
+        duplicates.length ? ` (${duplicates.length} possible duplicate(s) flagged)` : ''
+      }`,
+      type: 'incident_submitted',
+      relatedIncidentId: incident._id,
+      relatedReportId: reportId,
+      isDemo: Boolean(isDemo),
+    });
+
+    emitToAdmins('incident:new', {
+      incident: {
+        _id: incident._id,
+        reportId: incident.reportId,
+        title: incident.title,
+        category: incident.category,
+        severity: incident.severity,
+        verificationStatus: incident.verificationStatus,
+        incidentStatus: incident.incidentStatus,
+        coordinates: incident.coordinates,
+        createdAt: incident.createdAt,
+        isDemo: incident.isDemo,
+        duplicateCount: duplicates.length,
+      },
+    });
+
+    const populated = await Incident.findById(incident._id).populate(
+      'reportedBy',
+      'name email role'
+    );
+
+    res.status(201).json({
+      success: true,
+      message:
+        'Emergency report submitted. Preliminary AI assessment completed and awaiting administrator verification.',
+      reportId: incident.reportId,
+      incident: populated,
+      duplicateCount: duplicates.length,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Public / authenticated list of incidents.
+ * Non-admins see only Verified public incidents (unless querying their own via /my-reports).
+ */
+export const getIncidents = async (req, res, next) => {
+  try {
+    const {
+      category,
+      severity,
+      verificationStatus,
+      incidentStatus,
+      search,
+      dateFrom,
+      dateTo,
+      includeDemo,
+    } = req.query;
+
+    const filter = {};
+
+    const isAdmin = req.user && req.user.role === 'admin';
+    if (!isAdmin) {
+      filter.verificationStatus = 'Verified';
+    } else if (verificationStatus) {
+      filter.verificationStatus = verificationStatus;
+    }
+
+    if (category) filter.category = category;
+    if (severity) filter.severity = severity;
+    if (incidentStatus) filter.incidentStatus = incidentStatus;
+
+    if (includeDemo === 'false') {
+      filter.isDemo = false;
+    } else if (includeDemo === 'only') {
+      filter.isDemo = true;
+    }
+
+    if (dateFrom || dateTo) {
+      filter.createdAt = {};
+      if (dateFrom) filter.createdAt.$gte = new Date(dateFrom);
+      if (dateTo) {
+        const end = new Date(dateTo);
+        end.setHours(23, 59, 59, 999);
+        filter.createdAt.$lte = end;
+      }
+    }
+
+    if (search && search.trim()) {
+      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
+      filter.$or = [
+        { reportId: regex },
+        { title: regex },
+        { description: regex },
+        { address: regex },
+      ];
+    }
+
+    const { page, limit, skip } = parsePagination(req.query);
+
+    const [incidents, total] = await Promise.all([
+      Incident.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .select(isAdmin ? '' : '-contactDetails -adminNotes')
+        .populate('reportedBy', isAdmin ? 'name email phone role' : 'name')
+        .populate('assignedVolunteers', 'name email availability'),
+      Incident.countDocuments(filter),
+    ]);
+
+    res.json({
+      success: true,
+      incidents,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getPublicVerifiedIncidents = async (req, res, next) => {
+  try {
+    const { category, severity, includeDemo } = req.query;
+    const filter = {
+      verificationStatus: 'Verified',
+    };
+    if (category) filter.category = category;
+    if (severity) filter.severity = severity;
+    if (includeDemo === 'false') filter.isDemo = false;
+
+    const incidents = await Incident.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .select(
+        'reportId title category description address coordinates coordinateSource severity severitySource aiSummary verificationStatus incidentStatus imageUrls isDemo createdAt updatedAt'
+      );
+
+    res.json({
+      success: true,
+      incidents,
+      disclaimer:
+        'Only administrator-verified incidents with stored coordinates are shown. Absence of reports does not guarantee a route is safe.',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getMyReports = async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query);
+    const filter = { reportedBy: req.user._id };
+
+    const [incidents, total] = await Promise.all([
+      Incident.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('assignedVolunteers', 'name availability'),
+      Incident.countDocuments(filter),
+    ]);
+
+    res.json({
+      success: true,
+      incidents,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getNearbyIncidents = async (req, res, next) => {
+  try {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    const maxDistance = Math.min(25000, Math.max(500, Number(req.query.radiusMeters) || 5000));
+    const includeDemo = req.query.includeDemo !== 'false';
+
+    if (Number.isNaN(lat) || Number.isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid lat and lng query parameters are required.',
+      });
+    }
+
+    const filter = {
+      verificationStatus: 'Verified',
+      ...(includeDemo ? {} : { isDemo: false }),
+      coordinates: {
+        $near: {
+          $geometry: { type: 'Point', coordinates: [lng, lat] },
+          $maxDistance: maxDistance,
+        },
+      },
+    };
+
+    const incidents = await Incident.find(filter)
+      .limit(50)
+      .select(
+        'reportId title description category address coordinates severity severitySource verificationStatus incidentStatus imageUrls aiSummary isDemo createdAt'
+      );
+
+    res.json({
+      success: true,
+      incidents,
+      radiusMeters: maxDistance,
+      disclaimer:
+        'Only verified incidents with stored coordinates are displayed. Absence of incidents does not certify any area or route as safe.',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getIncidentById = async (req, res, next) => {
+  try {
+    const query = req.params.id.startsWith('CS-')
+      ? { reportId: req.params.id }
+      : { _id: req.params.id };
+
+    const incident = await Incident.findOne(query)
+      .populate('reportedBy', 'name email role phone')
+      .populate('verifiedBy', 'name email')
+      .populate('assignedVolunteers', 'name email phone skills availability')
+      .populate('relatedReports.incidentId', 'reportId title category severity verificationStatus incidentStatus createdAt');
+
+    if (!incident) {
+      return res.status(404).json({
+        success: false,
+        message: 'Incident report not found.',
+      });
+    }
+
+    const isOwner = incident.reportedBy?._id?.toString() === req.user._id.toString();
+    const isAdmin = req.user.role === 'admin';
+    const isAssignedVolunteer =
+      req.user.role === 'volunteer' &&
+      incident.assignedVolunteers.some((v) => v._id.toString() === req.user._id.toString());
+
+    if (!isOwner && !isAdmin && !isAssignedVolunteer && incident.verificationStatus !== 'Verified') {
+      return res.status(403).json({
+        success: false,
+        message: 'You are not authorised to view this unverified report.',
+      });
+    }
+
+    res.json({
+      success: true,
+      incident,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateIncidentStatus = async (req, res, next) => {
+  try {
+    const { incidentStatus, note } = req.body;
+    if (!INCIDENT_STATUSES.includes(incidentStatus)) {
+      return res.status(400).json({ success: false, message: 'Invalid incident status.' });
+    }
+
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+
+    const previousStatus = incident.incidentStatus;
+    incident.incidentStatus = incidentStatus;
+    if (note) {
+      incident.adminNotes.push({
+        note,
+        author: req.user._id,
+        authorName: req.user.name,
+      });
+    }
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: incidentStatus === 'Resolved' ? 'INCIDENT_RESOLVED' : 'STATUS_UPDATED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { from: previousStatus, to: incidentStatus, note },
+      isDemo: incident.isDemo,
+    });
+
+    await createAndEmitNotification({
+      recipientId: incident.reportedBy,
+      title:
+        incidentStatus === 'Resolved'
+          ? `Incident Resolved: ${incident.reportId}`
+          : `Status Updated: ${incident.reportId}`,
+      message: `Your report "${incident.title}" moved from ${previousStatus} to ${incidentStatus}.${
+        note ? ` Note: ${note}` : ''
+      }`,
+      type: incidentStatus === 'Resolved' ? 'incident_resolved' : 'status_updated',
+      relatedIncidentId: incident._id,
+      relatedReportId: incident.reportId,
+      isDemo: incident.isDemo,
+    });
+
+    emitToAdmins('incident:updated', {
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      incidentStatus,
+    });
+
+    res.json({
+      success: true,
+      message: `Incident status updated to ${incidentStatus}.`,
+      incident,
+    });
+  } catch (err) {
+    next(err);
+  }
+};

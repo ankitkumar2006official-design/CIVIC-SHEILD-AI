@@ -1,0 +1,132 @@
+import { z } from 'zod';
+import {
+  INCIDENT_CATEGORIES,
+  SEVERITY_LEVELS,
+  INCIDENT_STATUSES,
+  VERIFICATION_STATUSES,
+} from '../models/Incident.js';
+import { ASSIGNMENT_STATUSES } from '../models/Assignment.js';
+
+export const registerSchema = z.object({
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
+  email: z.string().trim().email('Enter a valid email address').toLowerCase(),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters')
+    .max(128),
+  // SECURITY: Users can NEVER self-assign admin role
+  role: z.enum(['citizen', 'volunteer']).optional().default('citizen'),
+  phone: z.string().trim().max(30).optional().default(''),
+  city: z.string().trim().max(80).optional().default(''),
+  serviceArea: z.string().trim().max(120).optional().default(''),
+  skills: z.array(z.string().trim().max(60)).max(15).optional().default([]),
+});
+
+export const loginSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').toLowerCase(),
+  password: z.string().min(1, 'Password is required'),
+});
+
+export const updateProfileSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  phone: z.string().trim().max(30).optional(),
+  address: z.string().trim().max(240).optional(),
+  city: z.string().trim().max(80).optional(),
+  serviceArea: z.string().trim().max(120).optional(),
+  skills: z.array(z.string().trim().max(60)).max(15).optional(),
+  availability: z.enum(['available', 'busy', 'offline']).optional(),
+});
+
+export const createIncidentSchema = z.object({
+  title: z.string().trim().min(4, 'Title must be at least 4 characters').max(160),
+  category: z.enum(INCIDENT_CATEGORIES),
+  description: z
+    .string()
+    .trim()
+    .min(10, 'Description must be at least 10 characters')
+    .max(3000),
+  address: z.string().trim().max(300).optional().default(''),
+  contactDetails: z.string().trim().max(120).optional().default(''),
+  latitude: z
+    .union([z.number(), z.string(), z.null(), z.undefined()])
+    .transform((v) => (v === '' || v === null || v === undefined ? null : Number(v)))
+    .refine((v) => v === null || (!Number.isNaN(v) && v >= -90 && v <= 90), {
+      message: 'Latitude must be between -90 and 90',
+    }),
+  longitude: z
+    .union([z.number(), z.string(), z.null(), z.undefined()])
+    .transform((v) => (v === '' || v === null || v === undefined ? null : Number(v)))
+    .refine((v) => v === null || (!Number.isNaN(v) && v >= -180 && v <= 180), {
+      message: 'Longitude must be between -180 and 180',
+    }),
+  coordinateSource: z.enum(['gps', 'map_picker', 'none']).optional().default('none'),
+  isDemo: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
+});
+
+export const updateIncidentStatusSchema = z.object({
+  incidentStatus: z.enum(INCIDENT_STATUSES),
+  note: z.string().trim().max(500).optional().default(''),
+});
+
+export const verifyIncidentSchema = z.object({
+  verificationStatus: z.enum(['Verified', 'Rejected']),
+  rejectionReason: z.string().trim().max(500).optional().default(''),
+  note: z.string().trim().max(500).optional().default(''),
+});
+
+export const updateSeveritySchema = z.object({
+  severity: z.enum(SEVERITY_LEVELS),
+  note: z.string().trim().max(500).optional().default(''),
+});
+
+export const addAdminNoteSchema = z.object({
+  note: z.string().trim().min(2, 'Note cannot be empty').max(500),
+});
+
+export const createAssignmentSchema = z.object({
+  incidentId: z.string().trim().min(1),
+  volunteerId: z.string().trim().min(1),
+  taskType: z.string().trim().max(160).optional(),
+  notes: z.string().trim().max(600).optional().default(''),
+});
+
+export const updateAssignmentSchema = z.object({
+  status: z.enum(ASSIGNMENT_STATUSES),
+  volunteerNotes: z.string().trim().max(600).optional().default(''),
+});
+
+export const aiAnalyzeSchema = z.object({
+  title: z.string().trim().max(160).optional().default(''),
+  description: z.string().trim().min(5, 'Description is required for AI analysis').max(3000),
+  category: z.enum(INCIDENT_CATEGORIES).optional(),
+  address: z.string().trim().max(300).optional().default(''),
+});
+
+export const aiDuplicateSchema = z.object({
+  incidentId: z.string().trim().optional(),
+  title: z.string().trim().max(160).optional().default(''),
+  description: z.string().trim().min(5).max(3000),
+  category: z.enum(INCIDENT_CATEGORIES),
+  latitude: z.number().min(-90).max(90).nullable().optional(),
+  longitude: z.number().min(-180).max(180).nullable().optional(),
+  isDemo: z.boolean().optional(),
+});
+
+export const aiAssistantSchema = z.object({
+  question: z.string().trim().min(3, 'Please enter a question').max(600),
+  includeDemo: z.boolean().optional().default(true),
+});
+
+export const updateUserStatusSchema = z.object({
+  isActive: z.boolean(),
+});
+
+export const listFilterStatuses = {
+  INCIDENT_CATEGORIES,
+  SEVERITY_LEVELS,
+  VERIFICATION_STATUSES,
+  INCIDENT_STATUSES,
+};
