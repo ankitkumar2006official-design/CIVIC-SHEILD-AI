@@ -130,6 +130,24 @@ const incidentSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
+    isAnonymous: {
+      type: Boolean,
+      default: false,
+    },
+    mergedInto: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Incident',
+      default: null,
+      index: true,
+    },
+    mergedReports: [
+      {
+        incidentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Incident' },
+        reportId: { type: String },
+        mergedAt: { type: Date, default: Date.now },
+        mergedBy: { type: String, default: '' },
+      },
+    ],
     // Active severity shown across dashboards (starts from AI preliminary severity, overridable by admin)
     severity: {
       type: String,

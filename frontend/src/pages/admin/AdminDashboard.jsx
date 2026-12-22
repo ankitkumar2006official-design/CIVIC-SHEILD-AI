@@ -9,6 +9,8 @@ import {
   Bot,
   ArrowRight,
   FileBarChart2,
+  FileText,
+  Sparkles,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -50,21 +52,39 @@ export const AdminDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [sitrep, setSitrep] = useState('');
+  const [sitrepLoading, setSitrepLoading] = useState(false);
+  const [priorityQueue, setPriorityQueue] = useState([]);
+
+  const generateSitrep = async () => {
+    setSitrepLoading(true);
+    try {
+      const { data } = await api.post('/ai/situation-report', { includeDemo });
+      setSitrep(data.sitrep || '');
+      toast.success('Daily Situation Report generated from live records.');
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setSitrepLoading(false);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
       const qs = `?includeDemo=${includeDemo}`;
-      const [dash, incRes, anRes, facRes] = await Promise.all([
+      const [dash, incRes, anRes, facRes, pqRes] = await Promise.all([
         api.get(`/admin/dashboard${qs}`),
         api.get(`/admin/incidents${qs}&limit=100`),
         api.get(`/admin/analytics${qs}`),
         api.get(`/facilities${qs}`).catch(() => ({ data: { facilities: [] } })),
+        api.get(`/admin/priority-queue${qs}`).catch(() => ({ data: { queue: [] } })),
       ]);
       setStats(dash.data.stats);
       setRecentIncidents(dash.data.recentIncidents || []);
       setMapIncidents(incRes.data.incidents || []);
       setAnalytics(anRes.data.analytics || { bySeverity: [], byCategory: [], byStatus: [] });
       setFacilities(facRes.data.facilities || []);
+      setPriorityQueue(pqRes.data.queue || []);
     } catch (err) {
       toast.error(getErrorMessage(err, 'Failed to load command centre data.'));
     } finally {
@@ -94,10 +114,16 @@ export const AdminDashboard = () => {
       title="Admin Command Centre"
       subtitle="Real-time monitoring, verification, volunteer coordination, and AI intelligence."
       actions={
-        <Button variant="teal" size="sm" onClick={() => setAssistantOpen(true)}>
-          <Bot className="w-4 h-4" />
-          AI Assistant
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" size="sm" loading={sitrepLoading} onClick={generateSitrep}>
+            <FileText className="w-4 h-4" />
+            SITREP
+          </Button>
+          <Button variant="teal" size="sm" onClick={() => setAssistantOpen(true)}>
+            <Bot className="w-4 h-4" />
+            AI Copilot
+          </Button>
+        </div>
       }
     >
       <div className="space-y-6">
@@ -202,6 +228,51 @@ export const AdminDashboard = () => {
             </div>
           </Card>
         </div>
+
+        {/* Daily Situation Report (when generated) */}
+        {sitrep && (
+          <Card className="p-5 border-teal-200 bg-teal-50/35 space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-teal-800 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4" /> AI-Generated Daily Situation Report (Grounded in Live DB)
+              </h3>
+              <button onClick={() => setSitrep('')} className="text-xs text-slate-500 hover:text-navy-800">
+                Dismiss
+              </button>
+            </div>
+            <div className="text-xs text-navy-800 whitespace-pre-wrap leading-relaxed">{sitrep}</div>
+          </Card>
+        )}
+
+        {/* Priority Queue */}
+        {priorityQueue.length > 0 && (
+          <Card className="p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold text-navy-800">Priority Verification Queue</h3>
+              <Link to="/risk-intelligence" className="text-xs font-semibold text-teal-700 hover:underline">
+                View Civic Risk Intelligence →
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {priorityQueue.slice(0, 3).map((item) => (
+                <button
+                  key={item._id}
+                  onClick={() => setSelected(item)}
+                  className="text-left rounded-lg border border-slate-200 hover:border-teal-400 p-3 bg-slate-50 space-y-1 transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-bold text-navy-800">{item.reportId}</span>
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-navy-800 text-teal-400">
+                      Score {item.priorityScore}
+                    </span>
+                  </div>
+                  <p className="text-xs font-semibold text-navy-800 truncate">{item.title}</p>
+                  <p className="text-[10px] text-slate-500 truncate">{item.criteria.join(' • ')}</p>
+                </button>
+              ))}
+            </div>
+          </Card>
+        )}
 
         {/* Analytics Charts */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

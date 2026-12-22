@@ -169,3 +169,100 @@ export const adminAssistant = async (req, res, next) => {
     next(err);
   }
 };
+
+export const generateSituationReport = async (req, res, next) => {
+  try {
+    const includeDemo = req.body?.includeDemo !== false;
+    const scope = includeDemo ? {} : { isDemo: false };
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const [total, todayCount, pendingCount, criticalDocs, resolvedCount, pendingAssign, byCat] =
+      await Promise.all([
+        Incident.countDocuments(scope),
+        Incident.countDocuments({ ...scope, createdAt: { $gte: startOfToday } }),
+        Incident.countDocuments({ ...scope, verificationStatus: 'Pending' }),
+        Incident.find({ ...scope, severity: 'Critical', incidentStatus: { $nin: ['Resolved', 'Rejected'] } })
+          .select('reportId title category verificationStatus address isDemo')
+          .limit(5)
+          .lean(),
+        Incident.countDocuments({ ...scope, incidentStatus: 'Resolved' }),
+        Assignment.countDocuments({ ...scope, status: 'pending' }),
+        Incident.aggregate([
+          { $match: scope },
+          { $group: { _id: '$category', count: { $sum: 1 } } },
+          { $sort: { count: -1 } },
+          { $limit: 4 },
+        ]),
+      ]);
+
+    const question =
+      'Generate a concise executive Daily Situation Report (SITREP) with sections: Operational Snapshot, Active Critical Items, Top Hazard Categories, and Recommended Administrator Focus. Use ONLY the provided snapshot numbers.';
+
+    const contextData = {
+      dataScope: includeDemo ? 'includes_simulated_demo_records' : 'real_records_only',
+      generatedFor: new Date().toISOString(),
+      totals: { total, demoCount: includeDemo ? await Incident.countDocuments({ isDemo: true }) : 0, pendingVerification: pendingCount, critical: criticalDocs.length, high: await Incident.countDocuments({ ...scope, severity: 'High', incidentStatus: { $nin: ['Resolved', 'Rejected'] } }), resolved: resolvedCount, volunteers: await User.countDocuments({ role: { $in: ['volunteer', 'responder'] }, isActive: true }), availableVolunteers: await User.countDocuments({ role: { $in: ['volunteer', 'responder'] }, isActive: true, availability: 'available' }) },
+      pendingAssignments: pendingAssign,
+      activeAssignments: await Assignment.countDocuments({ ...scope, status: { $in: ['accepted', 'in_progress'] } }),
+      todayIncidents: await Incident.find({ ...scope, createdAt: { $gte: startOfToday } }).select('reportId title category severity verificationStatus isDemo').limit(10).lean(),
+      awaitingVerification: await Incident.find({ ...scope, verificationStatus: 'Pending' }).select('reportId title category severity isDemo').limit(10).lean(),
+      topAreas: [],
+      topHazards: byCat.map((c) => ({ category: c._id, count: c.count })),
+      criticalItems: criticalDocs,
+    };
+
+    const result = await answerAdminAssistantQuestion({ question, contextData });
+    res.json({
+      success: true,
+      sitrep: result.answer,
+      provider: result.provider,
+      model: result.model,
+      generatedAt: result.generatedAt,
+      metrics: { total, todayCount, pendingCount, criticalCount: criticalDocs.length, resolvedCount, pendingAssign },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const KNOWLEDGE_BASE = [
+  {
+    match: /flood|waterlog|rain|बाढ़|जलभराव/i,
+    title: 'Flood & Waterlogging Safety',
+    answer:
+      'General preparedness: avoid walking or driving through standing or moving water, stay away from submerged electrical poles and open drains, and move essential documents above floor level. For immediate danger call official helpline 112. To report on CivicShield AI, open "Report Emergency", select Flood, and attach a photo/GPS if safe.',
+  },
+  {
+    match: /fire|smoke|आग|धुआं/i,
+    title: 'Fire & Smoke Safety',
+    answer:
+      'General preparedness: dial official Fire Service (101 or 112) FIRST. Stay low under smoke, evacuate via stairs (never elevators), and keep bystanders away. After reaching safety, submit a Fire report on CivicShield AI for community awareness.',
+  },
+  {
+    match: /sos|emergency|ambulance|medical|police/i,
+    title: 'Official Emergency Helplines (India)',
+    answer:
+      'CivicShield AI does NOT automatically dispatch emergency services. Dial directly: 112 (All-in-one Emergency), 101 (Fire), 108 (Ambulance/Medical), 100 (Police). You can then log an urgent SOS report in the Citizen SOS portal for community coordination.',
+  },
+  {
+    match: /report|how|submit|track|id/i,
+    title: 'How CivicShield AI Reporting Works',
+    answer:
+      'Go to "Report Emergency", enter title and description (English, Hindi, or Hinglish, or use Voice Input), optionally attach photos/short video and GPS, then submit. You will receive a unique tracking ID (e.g. CS-XXXXXX-XXXX). An administrator reviews and verifies every report before public map publication.',
+  },
+];
+
+export const civicKnowledgeAssistant = async (req, res) => {
+  const question = String(req.body?.question || '').trim();
+  const hit = KNOWLEDGE_BASE.find((k) => k.match.test(question));
+  res.json({
+    success: true,
+    topic: hit?.title || 'CivicShield General Guidance',
+    answer:
+      hit?.answer ||
+      'CivicShield AI supports reporting of floods, fires, road accidents, blockages, fallen trees, medical emergencies, and infrastructure damage in English, Hindi, or Hinglish. For immediate life-safety threats, dial official emergency helpline 112 directly.',
+    disclaimer:
+      'General preparedness guidance from the curated CivicShield knowledge base — NOT an official emergency instruction or confirmed dispatch notice.',
+  });
+};

@@ -108,6 +108,10 @@ export const createIncidentSchema = z.object({
     .union([z.boolean(), z.string()])
     .optional()
     .transform((v) => v === true || v === 'true'),
+  isAnonymous: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
 });
 
 export const updateIncidentStatusSchema = z.object({

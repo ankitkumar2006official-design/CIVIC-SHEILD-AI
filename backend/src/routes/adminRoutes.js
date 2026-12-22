@@ -15,6 +15,8 @@ import {
   broadcastAdminNotification,
   getVolunteerRecommendations,
   exportIncidentsCsv,
+  mergeDuplicateIncident,
+  getPriorityQueue,
 } from '../controllers/adminController.js';
 import { protect, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
@@ -36,6 +38,8 @@ router.patch('/incidents/:id/verify', validate(verifyIncidentSchema), verifyInci
 router.patch('/incidents/:id/severity', validate(updateSeveritySchema), updateSeverity);
 router.post('/incidents/:id/notes', validate(addAdminNoteSchema), addAdminNote);
 router.get('/incidents/:id/recommendations', getVolunteerRecommendations);
+router.post('/incidents/:id/merge', mergeDuplicateIncident);
+router.get('/priority-queue', getPriorityQueue);
 router.get('/export/csv', exportIncidentsCsv);
 router.get('/analytics', getAnalytics);
 router.get('/volunteers', getVolunteers);

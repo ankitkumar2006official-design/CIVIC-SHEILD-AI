@@ -18,6 +18,8 @@ import notificationRoutes from './routes/notificationRoutes.js';
 import demoRoutes from './routes/demoRoutes.js';
 import facilityRoutes from './routes/facilityRoutes.js';
 import weatherRoutes from './routes/weatherRoutes.js';
+import riskRoutes from './routes/riskRoutes.js';
+import searchRoutes from './routes/searchRoutes.js';
 
 const app = express();
 
@@ -97,6 +99,8 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/demo', demoRoutes);
 app.use('/api/facilities', facilityRoutes);
 app.use('/api/weather', weatherRoutes);
+app.use('/api/risk', riskRoutes);
+app.use('/api/search', searchRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

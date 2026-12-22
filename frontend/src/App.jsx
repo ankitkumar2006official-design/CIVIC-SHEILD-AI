@@ -13,6 +13,7 @@ import { RegisterPage } from './pages/RegisterPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { FacilitiesPage } from './pages/FacilitiesPage';
 import { WeatherPage } from './pages/WeatherPage';
+import { RiskIntelligencePage } from './pages/RiskIntelligencePage';
 
 import { CitizenDashboard } from './pages/citizen/CitizenDashboard';
 import { ReportIncidentPage } from './pages/citizen/ReportIncidentPage';
@@ -65,6 +66,14 @@ export default function App() {
                     element={
                       <ProtectedRoute allowedRoles={['citizen', ...VOLUNTEER_ALL]}>
                         <FacilitiesPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/risk-intelligence"
+                    element={
+                      <ProtectedRoute allowedRoles={['citizen', ...VOLUNTEER_ALL]}>
+                        <RiskIntelligencePage />
                       </ProtectedRoute>
                     }
                   />

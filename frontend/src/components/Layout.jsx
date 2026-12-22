@@ -25,6 +25,7 @@ import {
   BarChart3,
   PhoneCall,
   ChevronRight,
+  Activity,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { NotificationBell } from './NotificationBell';
@@ -40,6 +41,7 @@ const NAV_BY_ROLE = {
     { to: '/citizen/report', label: 'Report Emergency', icon: AlertTriangle },
     { to: '/citizen/my-reports', label: 'My Reports', icon: FileText },
     { to: '/citizen/nearby', label: 'GIS Hazard Map', icon: MapPin },
+    { to: '/risk-intelligence', label: 'Risk Intelligence', icon: Activity },
     { to: '/facilities', label: 'Resource Directory', icon: Building2 },
     { to: '/weather', label: 'Weather Intel', icon: CloudRain },
     { to: '/notifications', label: 'Notifications', icon: Bell },
@@ -49,6 +51,7 @@ const NAV_BY_ROLE = {
     { to: '/volunteer', label: 'Dashboard', icon: LayoutDashboard, end: true },
     { to: '/volunteer/assignments', label: 'My Assignments', icon: ClipboardList },
     { to: '/citizen/nearby', label: 'GIS Hazard Map', icon: MapPin },
+    { to: '/risk-intelligence', label: 'Risk Intelligence', icon: Activity },
     { to: '/facilities', label: 'Resource Directory', icon: Building2 },
     { to: '/weather', label: 'Weather Intel', icon: CloudRain },
     { to: '/notifications', label: 'Notifications', icon: Bell },
@@ -57,6 +60,7 @@ const NAV_BY_ROLE = {
   admin: [
     { to: '/admin', label: 'Command Centre', icon: LayoutDashboard, end: true },
     { to: '/admin/incidents', label: 'Incidents', icon: AlertTriangle },
+    { to: '/risk-intelligence', label: 'Risk Intelligence', icon: Activity },
     { to: '/admin/analytics', label: 'Analytics & Export', icon: BarChart3 },
     { to: '/admin/volunteers', label: 'Volunteers & Tasks', icon: ShieldCheck },
     { to: '/facilities', label: 'Resource Directory', icon: Building2 },

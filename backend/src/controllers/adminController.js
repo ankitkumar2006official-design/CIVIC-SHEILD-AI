@@ -460,6 +460,118 @@ export const exportIncidentsCsv = async (req, res, next) => {
   }
 };
 
+export const mergeDuplicateIncident = async (req, res, next) => {
+  try {
+    const primaryId = req.params.id;
+    const { duplicateIncidentId, reason } = req.body;
+    if (!duplicateIncidentId || duplicateIncidentId === primaryId) {
+      return res.status(400).json({ success: false, message: 'Provide a different duplicateIncidentId to merge.' });
+    }
+
+    const [primary, duplicate] = await Promise.all([
+      Incident.findById(primaryId),
+      Incident.findById(duplicateIncidentId),
+    ]);
+    if (!primary || !duplicate) {
+      return res.status(404).json({ success: false, message: 'Primary or duplicate incident not found.' });
+    }
+
+    // Non-destructive merge: preserve original duplicate record & history
+    duplicate.mergedInto = primary._id;
+    duplicate.timeline.push({
+      event: 'Merged Into Related Incident',
+      detail: `Linked under ${primary.reportId}${reason ? `: ${reason}` : ''}. Original history preserved.`,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await duplicate.save();
+
+    if (!primary.mergedReports.some((m) => m.incidentId?.toString() === duplicate._id.toString())) {
+      primary.mergedReports.push({
+        incidentId: duplicate._id,
+        reportId: duplicate.reportId,
+        mergedBy: req.user.name,
+      });
+      primary.timeline.push({
+        event: 'Related Report Merged',
+        detail: `Linked ${duplicate.reportId} (${duplicate.title}) under this primary report.`,
+        actorName: req.user.name,
+        actorRole: req.user.role,
+      });
+      await primary.save();
+    }
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'INCIDENT_MERGED',
+      incidentId: primary._id,
+      reportId: primary.reportId,
+      details: { mergedReportId: duplicate.reportId, reason: reason || 'Related duplicate report' },
+      isDemo: primary.isDemo,
+    });
+
+    res.json({
+      success: true,
+      message: `${duplicate.reportId} linked under ${primary.reportId} (original report preserved).`,
+      primary,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getPriorityQueue = async (req, res, next) => {
+  try {
+    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+    const pending = await Incident.find({
+      ...scope,
+      verificationStatus: 'Pending',
+      mergedInto: { $eq: null },
+    })
+      .select('reportId title category severity isSos imageUrls relatedReports suspiciousFlags address isDemo createdAt')
+      .lean();
+
+    const sevPoints = { Critical: 50, High: 35, Medium: 20, Low: 10 };
+    const now = Date.now();
+
+    const queue = pending
+      .map((inc) => {
+        const ageHours = Math.max(0, (now - new Date(inc.createdAt).getTime()) / 36e5);
+        const score =
+          (sevPoints[inc.severity] || 15) +
+          (inc.isSos ? 25 : 0) +
+          Math.min(20, Math.floor(ageHours)) +
+          Math.min(10, (inc.imageUrls?.length || 0) * 5) +
+          Math.min(10, (inc.relatedReports?.length || 0) * 5);
+
+        const criteria = [
+          `${inc.severity} preliminary severity`,
+          ...(inc.isSos ? ['SOS tagged'] : []),
+          `${Math.floor(ageHours)}h awaiting review`,
+          ...(inc.imageUrls?.length ? [`${inc.imageUrls.length} photo(s)`] : []),
+          ...(inc.relatedReports?.length ? [`${inc.relatedReports.length} related report(s)`] : []),
+        ];
+
+        return {
+          ...inc,
+          priorityScore: score,
+          ageHours: Number(ageHours.toFixed(1)),
+          criteria,
+        };
+      })
+      .sort((a, b) => b.priorityScore - a.priorityScore)
+      .slice(0, 15);
+
+    res.json({
+      success: true,
+      queue,
+      note: 'Transparent heuristic priority queue for administrator review. Does not replace human triage.',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const getVolunteers = async (_req, res, next) => {
   try {
     const volunteers = await User.find({ role: 'volunteer' })

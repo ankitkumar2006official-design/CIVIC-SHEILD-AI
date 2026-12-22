@@ -31,6 +31,7 @@ export const ReportIncidentPage = () => {
     latitude: null,
     longitude: null,
     coordinateSource: 'none',
+    isAnonymous: false,
   });
   const [files, setFiles] = useState([]);
   const [locating, setLocating] = useState(false);
@@ -108,6 +109,7 @@ export const ReportIncidentPage = () => {
       fd.append('address', form.address);
       fd.append('contactDetails', form.contactDetails);
       fd.append('coordinateSource', form.coordinateSource);
+      fd.append('isAnonymous', String(Boolean(form.isAnonymous)));
       if (form.latitude !== null && form.longitude !== null) {
         fd.append('latitude', String(form.latitude));
         fd.append('longitude', String(form.longitude));
@@ -410,6 +412,18 @@ export const ReportIncidentPage = () => {
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
             </div>
+
+            <label className="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.isAnonymous}
+                onChange={(e) => setForm((f) => ({ ...f, isAnonymous: e.target.checked }))}
+                className="mt-0.5"
+              />
+              <span>
+                Submit anonymously (hides your identity from public views; you still receive a tracking ID inside your account).
+              </span>
+            </label>
 
             <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
               <Link to="/citizen">

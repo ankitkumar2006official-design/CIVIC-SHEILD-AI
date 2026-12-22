@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { EmergencyFacility } from '../models/EmergencyFacility.js';
 import { Incident, INCIDENT_STATUSES } from '../models/Incident.js';
 import { analyzeIncidentWithAI } from '../services/groqService.js';
 import { detectPotentialDuplicates } from '../services/duplicateService.js';
@@ -35,6 +36,7 @@ export const createIncident = async (req, res, next) => {
       coordinateSource,
       isDemo,
       isSos,
+      isAnonymous,
     } = req.body;
 
     const uploaded = req.files || [];
@@ -65,6 +67,7 @@ export const createIncident = async (req, res, next) => {
       imageUrls,
       videoUrls,
       isSos: Boolean(isSos),
+      isAnonymous: Boolean(isAnonymous),
       ...(hasCoords
         ? {
             coordinates: { type: 'Point', coordinates: coordsPair },
@@ -545,6 +548,40 @@ export const addAdditionalEvidence = async (req, res, next) => {
       success: true,
       message: 'Additional evidence attached to report.',
       incident,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const FACILITY_MATCH_BY_CATEGORY = {
+  Flood: ['Shelter', 'Community centre', 'NGO', 'Hospital'],
+  Fire: ['Fire station', 'Hospital', 'Ambulance', 'Police station'],
+  'Road accident': ['Hospital', 'Ambulance', 'Police station'],
+  'Medical emergency': ['Hospital', 'Ambulance', 'Blood bank'],
+  'Road blockage': ['Police station', 'Community centre'],
+  'Fallen tree': ['Community centre', 'Fire station'],
+  'Infrastructure damage': ['Community centre', 'NGO', 'Shelter'],
+  Other: ['Community centre', 'Police station', 'Hospital'],
+};
+
+export const getRecommendedResources = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id).select('category coordinates isDemo');
+    if (!incident) return res.status(404).json({ success: false, message: 'Incident not found.' });
+
+    const preferredCategories = FACILITY_MATCH_BY_CATEGORY[incident.category] || ['Shelter', 'Hospital'];
+    const facilities = await EmergencyFacility.find({
+      verificationStatus: 'Verified',
+      category: { $in: preferredCategories },
+    })
+      .limit(8)
+      .select('name category address city phone operatingHours coordinates verificationStatus isDemo');
+
+    res.json({
+      success: true,
+      facilities,
+      note: 'Recommendations match verified directory entries by incident category. Availability is not live-confirmed.',
     });
   } catch (err) {
     next(err);
