@@ -6,20 +6,27 @@ import { Card, EmptyState, Skeleton } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { SeverityBadge, VerificationBadge, StatusBadge, DemoTag } from '../../components/ui/Badge';
 import { IncidentDetailModal } from '../../components/IncidentDetailModal';
+import { useSocket } from '../../context/SocketContext';
 import { api } from '../../lib/api';
 import { formatDateTime } from '../../lib/formatters';
 
 export const MyReportsPage = () => {
+  const { socket } = useSocket();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
 
   useEffect(() => {
-    api
-      .get('/incidents/my-reports?limit=50')
-      .then((res) => setReports(res.data.incidents || []))
-      .finally(() => setLoading(false));
-  }, []);
+    const load = () =>
+      api
+        .get('/incidents/my-reports?limit=50')
+        .then((res) => setReports(res.data.incidents || []))
+        .finally(() => setLoading(false));
+    load();
+    if (!socket) return undefined;
+    socket.on('incident:status', load);
+    return () => socket.off('incident:status', load);
+  }, [socket]);
 
   return (
     <Layout

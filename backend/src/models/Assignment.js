@@ -5,7 +5,9 @@ export const ASSIGNMENT_STATUSES = [
   'accepted',
   'declined',
   'in_progress',
+  'arrived',
   'completed',
+  'reassigned',
 ];
 
 const assignmentSchema = new mongoose.Schema(
@@ -45,6 +47,33 @@ const assignmentSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    declineReason: {
+      type: String,
+      default: '',
+    },
+    resolutionSummary: {
+      type: String,
+      default: '',
+    },
+    reassignedFrom: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Assignment',
+      default: null,
+    },
+    reassignedTo: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Assignment',
+      default: null,
+    },
+    reassignedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    reassignReason: {
+      type: String,
+      default: '',
+    },
     safetyWarning: {
       type: String,
       default:
@@ -55,6 +84,14 @@ const assignmentSchema = new mongoose.Schema(
       default: Date.now,
     },
     respondedAt: {
+      type: Date,
+      default: null,
+    },
+    startedAt: {
+      type: Date,
+      default: null,
+    },
+    arrivedAt: {
       type: Date,
       default: null,
     },

@@ -3,9 +3,9 @@ import { User } from '../models/User.js';
 import { Assignment } from '../models/Assignment.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { Notification } from '../models/Notification.js';
-import { createAndEmitNotification, emitToAdmins } from '../services/notificationService.js';
+import { createAndEmitNotification, emitToAdmins, emitToRoom } from '../services/notificationService.js';
 import { recordAuditLog } from '../services/auditService.js';
-import { analyzeIncidentWithAI } from '../services/groqService.js';
+import { analyzeIncidentWithAI, generateResponsePlanWithAI } from '../services/groqService.js';
 
 export const getDashboardOverview = async (req, res, next) => {
   try {
@@ -1017,7 +1017,7 @@ export const createAssignment = async (req, res, next) => {
 
     const [incident, volunteer] = await Promise.all([
       Incident.findById(incidentId),
-      User.findOne({ _id: volunteerId, role: 'volunteer', isActive: true }),
+      User.findOne({ _id: volunteerId, role: { $in: ['volunteer', 'responder'] }, isActive: true }),
     ]);
 
     if (!incident) {
@@ -1026,11 +1026,17 @@ export const createAssignment = async (req, res, next) => {
     if (!volunteer) {
       return res.status(404).json({ success: false, message: 'Active volunteer not found.' });
     }
+    if (volunteer.availability === 'offline') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot assign an offline responder. Update availability or choose another responder.',
+      });
+    }
 
     const existing = await Assignment.findOne({
       incidentId,
       volunteerId,
-      status: { $in: ['pending', 'accepted', 'in_progress'] },
+      status: { $in: ['pending', 'accepted', 'in_progress', 'arrived'] },
     });
     if (existing) {
       return res.status(409).json({
@@ -1055,6 +1061,12 @@ export const createAssignment = async (req, res, next) => {
     if (['Submitted', 'Under Review', 'Verified'].includes(incident.incidentStatus)) {
       incident.incidentStatus = 'Assigned';
     }
+    incident.timeline.push({
+      event: 'Responder Assigned',
+      detail: `${volunteer.name} requested for "${assignment.taskType}".`,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
     await incident.save();
 
     await recordAuditLog({
@@ -1095,6 +1107,12 @@ export const createAssignment = async (req, res, next) => {
       incidentId: incident._id,
       reportId: incident.reportId,
       volunteerName: volunteer.name,
+    });
+    emitToRoom(`user:${volunteer._id.toString()}`, 'assignment:created', {
+      assignmentId: assignment._id,
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      taskType: assignment.taskType,
     });
 
     const populated = await Assignment.findById(assignment._id)
@@ -1250,6 +1268,262 @@ export const reanalyzeIncidentWithAI = async (req, res, next) => {
       message: 'Fresh AI analysis stored (verification status untouched).',
       incident,
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const reassignAssignment = async (req, res, next) => {
+  try {
+    const { newVolunteerId, reason, notes } = req.body;
+    const oldAssignment = await Assignment.findById(req.params.id).populate('incidentId');
+    if (!oldAssignment) {
+      return res.status(404).json({ success: false, message: 'Original assignment not found.' });
+    }
+    if (!['pending', 'accepted', 'in_progress', 'arrived', 'declined'].includes(oldAssignment.status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot reassign an assignment in "${oldAssignment.status}" status.`,
+      });
+    }
+    if (oldAssignment.volunteerId.toString() === newVolunteerId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Select a different responder to reassign.',
+      });
+    }
+
+    const newVolunteer = await User.findOne({
+      _id: newVolunteerId,
+      role: { $in: ['volunteer', 'responder'] },
+      isActive: true,
+    });
+    if (!newVolunteer) {
+      return res.status(404).json({ success: false, message: 'Replacement responder not found.' });
+    }
+    if (newVolunteer.availability === 'offline') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot reassign to an offline responder.',
+      });
+    }
+
+    const incident = oldAssignment.incidentId;
+    const dupActive = await Assignment.findOne({
+      incidentId: incident._id,
+      volunteerId: newVolunteer._id,
+      status: { $in: ['pending', 'accepted', 'in_progress', 'arrived'] },
+    });
+    if (dupActive) {
+      return res.status(409).json({
+        success: false,
+        message: 'Replacement responder already has an active assignment on this incident.',
+      });
+    }
+
+    const replacement = await Assignment.create({
+      incidentId: incident._id,
+      volunteerId: newVolunteer._id,
+      assignedBy: req.user._id,
+      taskType: oldAssignment.taskType,
+      notes: notes || oldAssignment.notes,
+      status: 'pending',
+      reassignedFrom: oldAssignment._id,
+      isDemo: incident.isDemo,
+    });
+
+    oldAssignment.status = 'reassigned';
+    oldAssignment.reassignedTo = replacement._id;
+    oldAssignment.reassignedBy = req.user._id;
+    oldAssignment.reassignReason = reason;
+    await oldAssignment.save();
+
+    incident.assignedVolunteers = incident.assignedVolunteers.filter(
+      (v) => v.toString() !== oldAssignment.volunteerId.toString()
+    );
+    if (!incident.assignedVolunteers.some((v) => v.toString() === newVolunteer._id.toString())) {
+      incident.assignedVolunteers.push(newVolunteer._id);
+    }
+    incident.timeline.push({
+      event: 'Assignment Reassigned',
+      detail: `Reassigned to ${newVolunteer.name}. Reason: ${reason}`,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'ASSIGNMENT_REASSIGNED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: {
+        previousAssignmentId: oldAssignment._id,
+        newAssignmentId: replacement._id,
+        newVolunteerName: newVolunteer.name,
+        reason,
+      },
+      isDemo: incident.isDemo,
+    });
+
+    await Promise.all([
+      createAndEmitNotification({
+        recipientId: oldAssignment.volunteerId,
+        title: `Assignment Reassigned: ${incident.reportId}`,
+        message: `Your assignment on "${incident.title}" was reassigned. Reason: ${reason}`,
+        type: 'status_updated',
+        relatedIncidentId: incident._id,
+        relatedReportId: incident.reportId,
+        isDemo: incident.isDemo,
+      }),
+      createAndEmitNotification({
+        recipientId: newVolunteer._id,
+        title: `New Reassigned Task: ${incident.reportId}`,
+        message: `You were assigned to "${incident.title}" (${replacement.taskType}). Review safety guidelines before accepting.`,
+        type: 'incident_assigned',
+        relatedIncidentId: incident._id,
+        relatedReportId: incident.reportId,
+        isDemo: incident.isDemo,
+      }),
+      createAndEmitNotification({
+        recipientId: incident.reportedBy,
+        title: `Responder Updated: ${incident.reportId}`,
+        message: `A new responder has been requested for "${incident.title}".`,
+        type: 'status_updated',
+        relatedIncidentId: incident._id,
+        relatedReportId: incident.reportId,
+        isDemo: incident.isDemo,
+      }),
+    ]);
+
+    emitToAdmins('assignment:reassigned', {
+      previousAssignmentId: oldAssignment._id,
+      newAssignmentId: replacement._id,
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      newVolunteerName: newVolunteer.name,
+    });
+    emitToRoom(`user:${newVolunteer._id.toString()}`, 'assignment:reassigned', {
+      assignmentId: replacement._id,
+      reportId: incident.reportId,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `Reassigned to ${newVolunteer.name} (previous history preserved).`,
+      assignment: replacement,
+      previousAssignment: oldAssignment,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateVolunteerAvailability = async (req, res, next) => {
+  try {
+    const { availability } = req.body;
+    const volunteer = await User.findOneAndUpdate(
+      { _id: req.params.id, role: { $in: ['volunteer', 'responder'] } },
+      { $set: { availability } },
+      { new: true }
+    ).select('-passwordHash');
+    if (!volunteer) {
+      return res.status(404).json({ success: false, message: 'Responder not found.' });
+    }
+    await recordAuditLog({
+      admin: req.user,
+      action: 'RESPONDER_AVAILABILITY_UPDATED',
+      details: { responderId: volunteer._id, responderName: volunteer.name, availability },
+    });
+    emitToAdmins('responder:availability', {
+      responderId: volunteer._id,
+      availability,
+    });
+    res.json({ success: true, message: `Availability updated to ${availability}.`, volunteer: volunteer.toSafeJSON() });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getResponseAnalytics = async (req, res, next) => {
+  try {
+    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+    const [assignments, responders, unassignedCriticalCount] = await Promise.all([
+      Assignment.find(scope).lean(),
+      User.find({ role: { $in: ['volunteer', 'responder'] }, isActive: true }).select('availability').lean(),
+      Incident.countDocuments({
+        ...scope,
+        severity: 'Critical',
+        incidentStatus: { $nin: ['Resolved', 'Rejected'] },
+        'assignedVolunteers.0': { $exists: false },
+      }),
+    ]);
+
+    const avg = (arr) =>
+      arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)) : null;
+
+    const acceptMins = assignments
+      .filter((a) => a.assignedAt && a.respondedAt)
+      .map((a) => Math.max(0, (new Date(a.respondedAt) - new Date(a.assignedAt)) / 60000));
+    const responseMins = assignments
+      .filter((a) => a.assignedAt && (a.arrivedAt || a.startedAt))
+      .map((a) => Math.max(0, (new Date(a.arrivedAt || a.startedAt) - new Date(a.assignedAt)) / 60000));
+    const resolveHrs = assignments
+      .filter((a) => a.assignedAt && a.completedAt)
+      .map((a) => Math.max(0, (new Date(a.completedAt) - new Date(a.assignedAt)) / 36e5));
+
+    const totalResponders = responders.length;
+    const busyCount = responders.filter((r) => r.availability === 'busy').length;
+    const activeAssignments = assignments.filter((a) =>
+      ['pending', 'accepted', 'in_progress', 'arrived'].includes(a.status)
+    ).length;
+
+    res.json({
+      success: true,
+      metrics: {
+        totalResponders,
+        availableResponders: responders.filter((r) => r.availability === 'available').length,
+        busyResponders: busyCount,
+        offlineResponders: responders.filter((r) => r.availability === 'offline').length,
+        pendingAssignments: assignments.filter((a) => a.status === 'pending').length,
+        activeAssignments,
+        completedAssignments: assignments.filter((a) => a.status === 'completed').length,
+        declinedAssignments: assignments.filter((a) => a.status === 'declined').length,
+        reassignedAssignments: assignments.filter((a) => a.status === 'reassigned').length,
+        unassignedCriticalCount,
+        responderUtilizationPct: totalResponders ? Math.round((Math.min(activeAssignments, totalResponders) / totalResponders) * 100) : null,
+        avgAcceptanceMinutes: avg(acceptMins),
+        avgResponseMinutes: avg(responseMins),
+        avgResolutionHours: avg(resolveHrs),
+      },
+      sampleSizes: {
+        acceptance: acceptMins.length,
+        response: responseMins.length,
+        resolution: resolveHrs.length,
+      },
+      note: 'Null metrics indicate insufficient recorded timestamp pairs in MongoDB — no fake historical values are generated.',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const generateIncidentResponsePlan = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+    const plan = await generateResponsePlanWithAI(incident);
+    await recordAuditLog({
+      admin: req.user,
+      action: 'RESPONSE_PLAN_GENERATED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { provider: plan.provider, model: plan.model },
+      isDemo: incident.isDemo,
+    });
+    res.json({ success: true, plan });
   } catch (err) {
     next(err);
   }

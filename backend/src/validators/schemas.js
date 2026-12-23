@@ -144,6 +144,18 @@ export const createAssignmentSchema = z.object({
 export const updateAssignmentSchema = z.object({
   status: z.enum(ASSIGNMENT_STATUSES),
   volunteerNotes: z.string().trim().max(600).optional().default(''),
+  declineReason: z.string().trim().max(500).optional().default(''),
+  resolutionSummary: z.string().trim().max(1000).optional().default(''),
+});
+
+export const reassignAssignmentSchema = z.object({
+  newVolunteerId: z.string().trim().min(1, 'Select a replacement responder.'),
+  reason: z.string().trim().min(3, 'Provide a reason for reassignment.').max(500),
+  notes: z.string().trim().max(600).optional().default(''),
+});
+
+export const updateAvailabilitySchema = z.object({
+  availability: z.enum(['available', 'busy', 'offline']),
 });
 
 export const aiAnalyzeSchema = z.object({

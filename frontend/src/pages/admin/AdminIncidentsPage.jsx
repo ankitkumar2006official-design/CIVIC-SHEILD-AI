@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search, ShieldCheck, XCircle, UserPlus, MessageSquarePlus, RefreshCw } from 'lucide-react';
+import { Search, ShieldCheck, XCircle, UserPlus, MessageSquarePlus, RefreshCw, Sparkles } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { Card, Skeleton, EmptyState } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -42,6 +42,7 @@ export const AdminIncidentsPage = () => {
   const [assignTask, setAssignTask] = useState('Safe Community Support & Situation Assessment');
   const [assignNotes, setAssignNotes] = useState('');
   const [recommendations, setRecommendations] = useState([]);
+  const [responsePlan, setResponsePlan] = useState(null);
   const [acting, setActing] = useState(false);
 
   const load = useCallback(async () => {
@@ -93,6 +94,7 @@ export const AdminIncidentsPage = () => {
   }, [searchParams, setSearchParams]);
 
   useEffect(() => {
+    setResponsePlan(null);
     if (!selected?._id) {
       setRecommendations([]);
       return;
@@ -236,6 +238,20 @@ export const AdminIncidentsPage = () => {
       await api.post(`/admin/incidents/${selected._id}/reanalyze`);
       toast.success('Fresh AI analysis saved (verification status untouched).');
       await refreshSelected(selected._id);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const handleGeneratePlan = async () => {
+    if (!selected) return;
+    setActing(true);
+    try {
+      const { data } = await api.post(`/admin/incidents/${selected._id}/response-plan`);
+      setResponsePlan(data.plan);
+      toast.success('AI response plan generated (recommendation only).');
     } catch (err) {
       toast.error(getErrorMessage(err));
     } finally {
@@ -504,6 +520,14 @@ export const AdminIncidentsPage = () => {
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> Re-run AI
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={acting}
+                    onClick={handleGeneratePlan}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> Generate Response Plan
+                  </Button>
                 </div>
               </div>
 
@@ -587,6 +611,32 @@ export const AdminIncidentsPage = () => {
               </div>
 
               {/* Non-destructive merge duplicate */}
+              {responsePlan && (
+                <div className="rounded-lg border border-teal-200 bg-teal-50/40 p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-teal-800 uppercase tracking-wide flex items-center gap-1">
+                      <Sparkles className="w-3.5 h-3.5" /> AI Response Plan ({responsePlan.provider})
+                    </span>
+                    <button onClick={() => setResponsePlan(null)} className="text-[11px] text-slate-500 hover:text-navy-800">Close</button>
+                  </div>
+                  <p><b>Suggested Dept:</b> {responsePlan.recommendedDepartment}</p>
+                  <p><b>Responder Brief:</b> {responsePlan.responderBrief}</p>
+                  <div>
+                    <b>Checklist:</b>
+                    <ul className="list-disc list-inside text-slate-700 mt-0.5 space-y-0.5">
+                      {(responsePlan.checklist || []).map((c, i) => <li key={i}>{c}</li>)}
+                    </ul>
+                  </div>
+                  <div>
+                    <b>Safety Precautions:</b>
+                    <ul className="list-disc list-inside text-amber-800 mt-0.5 space-y-0.5">
+                      {(responsePlan.safetyPrecautions || []).map((c, i) => <li key={i}>{c}</li>)}
+                    </ul>
+                  </div>
+                  <p className="text-[10px] text-slate-500 italic">{responsePlan.disclaimer}</p>
+                </div>
+              )}
+
               {selected.relatedReports?.length > 0 && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-2.5 flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-semibold text-amber-900">Link duplicate under {selected.reportId}:</span>

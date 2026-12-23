@@ -488,3 +488,109 @@ export const getAiStatus = () => ({
   visionSupported: isVisionModel(),
   supportedLanguages: ['English', 'Hindi', 'Hinglish'],
 });
+
+const responsePlanSchema = z.object({
+  checklist: z.array(z.string().max(180)).min(2).max(8),
+  suggestedResources: z.array(z.string().max(120)).max(6).default([]),
+  safetyPrecautions: z.array(z.string().max(180)).min(1).max(6),
+  missingInformation: z.array(z.string().max(160)).max(6).default([]),
+  recommendedDepartment: z.string().max(120).default('Disaster Management Desk'),
+  escalationAdvice: z.string().max(260).default(''),
+  responderBrief: z.string().max(400).default(''),
+});
+
+export const generateResponsePlanWithAI = async (incident) => {
+  const buildFallback = () => {
+    const deptByCategory = {
+      Flood: 'Disaster Management Desk',
+      Fire: 'Fire Response Liaison',
+      'Road accident': 'Police & Traffic Liaison',
+      'Medical emergency': 'Medical Response Liaison',
+      'Road blockage': 'Municipal Maintenance',
+      'Fallen tree': 'Municipal Maintenance',
+      'Infrastructure damage': 'Infrastructure Assessment Team',
+    };
+    return {
+      checklist: [
+        'Verify citizen description and attached media manually before public confirmation.',
+        'Confirm exact location / landmark and whether official emergency services (112/101/108) are needed.',
+        'Check linked duplicate reports in the same corridor to avoid overlapping assignments.',
+        'Assign only an available responder with safe, non-hazardous assistance instructions.',
+      ],
+      suggestedResources: ['Standard safety cones / high-visibility vest', 'Communication phone for updates', 'Verified nearby shelter/facility lookup'],
+      safetyPrecautions: [
+        'Do not direct community volunteers into active fire, deep floodwater, or live electrical hazards.',
+        'Maintain a safe perimeter and contact official emergency services for life-safety threats.',
+      ],
+      missingInformation: incident.aiAnalysis?.missingInfo?.length
+        ? incident.aiAnalysis.missingInfo
+        : ['Confirm whether any injuries or immediate hazards exist at the scene.'],
+      recommendedDepartment: deptByCategory[incident.category] || 'Disaster Management Desk',
+      escalationAdvice:
+        ['Critical', 'High'].includes(incident.severity)
+          ? 'Consider escalating for urgent administrator review and advising direct contact with official emergency helplines.'
+          : 'Proceed with standard human verification workflow.',
+      responderBrief: `${incident.reportId} (${incident.category}, preliminary ${incident.severity}): ${incident.title}. Address: ${incident.address || 'Not provided'}.`,
+      provider: 'fallback_rules',
+      model: 'rule-based-fallback-v1',
+      generatedAt: new Date(),
+      disclaimer:
+        'AI-assisted recommendation only. Does NOT verify the incident, confirm resource availability, or dispatch emergency services.',
+    };
+  };
+
+  if (!hasGroqKey()) return buildFallback();
+
+  const systemPrompt = `You are the CivicShield AI Emergency Response Planning Assistant.
+Return ONLY valid JSON matching this schema:
+{
+  "checklist": [3-6 actionable verification & safe coordination steps],
+  "suggestedResources": [2-4 general non-invented resource categories],
+  "safetyPrecautions": [2-4 safety warnings for community volunteers],
+  "missingInformation": [1-4 details still needed],
+  "recommendedDepartment": string (one of: "Fire Response Liaison", "Medical Response Liaison", "Police & Traffic Liaison", "Municipal Maintenance", "Disaster Management Desk", "Infrastructure Assessment Team"),
+  "escalationAdvice": concise sentence,
+  "responderBrief": concise 1-2 sentence briefing for an assigned volunteer
+}
+Rules:
+- Never claim emergency services are dispatched.
+- Never invent available vehicles, beds, or exact counts not provided.
+- Never direct untrained volunteers into dangerous rescues.`;
+
+  try {
+    const raw = await callGroqChat({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            reportId: incident.reportId,
+            category: incident.category,
+            severity: incident.severity,
+            title: incident.title,
+            description: (incident.description || '').slice(0, 800),
+            address: incident.address || 'Not provided',
+            hasGps: Boolean(incident.coordinates?.coordinates?.length === 2),
+            isSos: Boolean(incident.isSos),
+            existingSummary: incident.aiSummary || '',
+          }),
+        },
+      ],
+      temperature: 0.2,
+      jsonMode: true,
+      maxTokens: 1500,
+    });
+    const parsed = responsePlanSchema.parse(extractJsonObject(raw));
+    return {
+      ...parsed,
+      provider: 'groq',
+      model: env.GROQ_MODEL,
+      generatedAt: new Date(),
+      disclaimer:
+        'AI-assisted recommendation only. Does NOT verify the incident, confirm resource availability, or dispatch emergency services.',
+    };
+  } catch (err) {
+    console.warn('[AI] Response plan fallback:', err.message);
+    return buildFallback();
+  }
+};

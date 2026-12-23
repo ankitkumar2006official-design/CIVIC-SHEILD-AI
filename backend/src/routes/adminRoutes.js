@@ -24,6 +24,10 @@ import {
   getRelationshipGraph,
   exportAuditLogsCsv,
   reanalyzeIncidentWithAI,
+  reassignAssignment,
+  updateVolunteerAvailability,
+  getResponseAnalytics,
+  generateIncidentResponsePlan,
 } from '../controllers/adminController.js';
 import {
   getDepartments,
@@ -37,6 +41,8 @@ import {
   updateSeveritySchema,
   addAdminNoteSchema,
   createAssignmentSchema,
+  reassignAssignmentSchema,
+  updateAvailabilitySchema,
   updateUserStatusSchema,
 } from '../validators/schemas.js';
 
@@ -55,6 +61,10 @@ router.post('/incidents/:id/acknowledge', acknowledgeIncident);
 router.post('/incidents/:id/request-evidence', requestAdditionalEvidence);
 router.patch('/incidents/:id/department', assignDepartment);
 router.post('/incidents/:id/reanalyze', reanalyzeIncidentWithAI);
+router.post('/incidents/:id/response-plan', generateIncidentResponsePlan);
+router.patch('/volunteers/:id/availability', validate(updateAvailabilitySchema), updateVolunteerAvailability);
+router.patch('/assignments/:id/reassign', validate(reassignAssignmentSchema), reassignAssignment);
+router.get('/response-analytics', getResponseAnalytics);
 router.get('/departments', getDepartments);
 router.post('/departments', createDepartment);
 router.patch('/departments/:id', updateDepartment);
