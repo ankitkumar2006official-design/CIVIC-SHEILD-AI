@@ -34,6 +34,7 @@ const escapeHtml = (str = '') =>
 export const IncidentMap = ({
   incidents = [],
   facilities = [],
+  clusters = [],
   onSelectIncident,
   height = '440px',
   showFilters = true,
@@ -45,6 +46,7 @@ export const IncidentMap = ({
   const clusterRef = useRef(null);
   const heatLayerRef = useRef(null);
   const facilityLayerRef = useRef(null);
+  const riskClusterLayerRef = useRef(null);
   const userMarkerRef = useRef(null);
 
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -55,6 +57,7 @@ export const IncidentMap = ({
   const [viewMode, setViewMode] = useState('map');
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [showFacilities, setShowFacilities] = useState(true);
+  const [showRiskClusters, setShowRiskClusters] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [locating, setLocating] = useState(false);
   const [geoMessage, setGeoMessage] = useState('');
@@ -114,15 +117,18 @@ export const IncidentMap = ({
 
     const heatLayer = L.layerGroup();
     const facilityLayer = L.layerGroup();
+    const riskClusterLayer = L.layerGroup();
 
     map.addLayer(cluster);
     map.addLayer(heatLayer);
     map.addLayer(facilityLayer);
+    map.addLayer(riskClusterLayer);
 
     mapRef.current = map;
     clusterRef.current = cluster;
     heatLayerRef.current = heatLayer;
     facilityLayerRef.current = facilityLayer;
+    riskClusterLayerRef.current = riskClusterLayer;
 
     return () => {
       map.remove();
@@ -130,6 +136,7 @@ export const IncidentMap = ({
       clusterRef.current = null;
       heatLayerRef.current = null;
       facilityLayerRef.current = null;
+      riskClusterLayerRef.current = null;
     };
   }, [viewMode]);
 
@@ -144,11 +151,13 @@ export const IncidentMap = ({
     const cluster = clusterRef.current;
     const heatLayer = heatLayerRef.current;
     const facilityLayer = facilityLayerRef.current;
-    if (!map || !cluster || !heatLayer || !facilityLayer) return;
+    const riskClusterLayer = riskClusterLayerRef.current;
+    if (!map || !cluster || !heatLayer || !facilityLayer || !riskClusterLayer) return;
 
     cluster.clearLayers();
     heatLayer.clearLayers();
     facilityLayer.clearLayers();
+    riskClusterLayer.clearLayers();
 
     const bounds = [];
 
@@ -255,10 +264,40 @@ export const IncidentMap = ({
       });
     }
 
+    if (showRiskClusters && clusters.length > 0) {
+      const levelColors = { Critical: '#E5484D', High: '#F97316', Moderate: '#EAB308', Low: '#3B82F6' };
+      clusters.forEach((cl) => {
+        const pair = cl.centerCoordinates?.coordinates;
+        if (!Array.isArray(pair) || pair.length !== 2) return;
+        const [lng, lat] = pair;
+        bounds.push([lat, lng]);
+        const cColor = levelColors[cl.riskLevel] || '#3B82F6';
+        L.circle([lat, lng], {
+          radius: 900,
+          color: cColor,
+          weight: 2,
+          dashArray: cl.verifiedCount === 0 ? '6 5' : undefined,
+          fillColor: cColor,
+          fillOpacity: 0.14,
+        })
+          .bindPopup(
+            `<div style="padding:10px;font-family:Inter,system-ui,sans-serif;">
+              <div style="font-size:10px;font-weight:700;color:${cColor};text-transform:uppercase;">
+                ${escapeHtml(cl.clusterId || 'Cluster')} • ${escapeHtml(cl.riskLevel)} (${escapeHtml(cl.riskScore)}/100)
+              </div>
+              <div style="font-size:12px;font-weight:700;color:#101B35;margin:3px 0;">${escapeHtml(cl.areaLabel)}</div>
+              <div style="font-size:11px;color:#475569;">${escapeHtml(cl.reportCount)} report(s): ${escapeHtml(cl.verifiedCount)} verified, ${escapeHtml(cl.unverifiedCount)} unverified</div>
+              <div style="font-size:10px;color:#64748B;margin-top:4px;font-family:monospace;">${escapeHtml((cl.contributingReportIds || []).join(', '))}</div>
+            </div>`
+          )
+          .addTo(riskClusterLayer);
+      });
+    }
+
     if (bounds.length > 0) {
       map.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 });
     }
-  }, [validIncidents, validFacilities, showHeatmap, showFacilities, onSelectIncident]);
+  }, [validIncidents, validFacilities, clusters, showHeatmap, showFacilities, showRiskClusters, onSelectIncident]);
 
   const locateUser = () => {
     if (!navigator.geolocation) {
@@ -372,6 +411,20 @@ export const IncidentMap = ({
             >
               <Flame className="w-3.5 h-3.5" /> Heat
             </button>
+
+            {clusters.length > 0 && (
+              <button
+                onClick={() => setShowRiskClusters((r) => !r)}
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border transition-colors ${
+                  showRiskClusters
+                    ? 'bg-navy-800 text-teal-400 border-navy-800'
+                    : 'bg-white text-slate-600 border-slate-300'
+                }`}
+                title="Toggle DBSCAN cluster boundary layer"
+              >
+                Clusters
+              </button>
+            )}
 
             {validFacilities.length > 0 && (
               <button

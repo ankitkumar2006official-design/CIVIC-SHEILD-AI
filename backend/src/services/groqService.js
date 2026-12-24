@@ -594,3 +594,125 @@ Rules:
     return buildFallback();
   }
 };
+
+const riskAnalystSchema = z.object({
+  clusterSummary: z.string().max(400),
+  geographicPatterns: z.array(z.string().max(200)).max(5).default([]),
+  frequencyChanges: z.string().max(260).default('Insufficient historical baseline data.'),
+  contributingFactors: z.array(z.string().max(180)).max(5).default([]),
+  recommendedActions: z.array(z.string().max(200)).max(6).default([]),
+  suggestedDepartments: z.array(z.string().max(120)).max(4).default([]),
+  suggestedResources: z.array(z.string().max(120)).max(5).default([]),
+  missingInformation: z.array(z.string().max(180)).max(5).default([]),
+  riskInterpretation: z.string().max(320),
+  escalationRecommendation: z.string().max(240).default(''),
+});
+
+export const analyzeCivicRiskWithAI = async ({ clusters = [], weather = null, timeWindowDays = 7 } = {}) => {
+  const supportingIds = [...new Set(clusters.flatMap((c) => c.contributingReportIds || []))].slice(0, 20);
+  const buildFallback = () => {
+    const top = clusters[0];
+    return {
+      clusterSummary: top
+        ? `Highest statistical concentration: ${top.reportCount} ${top.category} report(s) near ${top.areaLabel} (${top.riskLevel}, ${top.riskScore}/100).`
+        : `No active clusters detected in the past ${timeWindowDays} day(s).`,
+      geographicPatterns: clusters.slice(0, 4).map((c) => `${c.category} near ${c.areaLabel}: ${c.reportCount} report(s), ${c.verifiedCount} verified`),
+      frequencyChanges: top?.historicalComparison?.note || 'Insufficient prior-period records for comparison.',
+      contributingFactors: [
+        'Concentrated citizen reporting in specific corridors',
+        ...(weather?.riskEstimate?.level ? [`Observed weather rainfall indicator: ${weather.riskEstimate.level} (${weather.precipitationMm ?? 0} mm)`] : []),
+      ],
+      recommendedActions: [
+        'Prioritise human verification of unverified reports inside top clusters.',
+        'Cross-check linked duplicate pairs before assigning multiple responders.',
+        'Review unassigned Critical/High incidents inside the Situation Room.',
+      ],
+      suggestedDepartments: ['Disaster Management Desk', 'Municipal Maintenance'],
+      suggestedResources: ['Field assessment personnel', 'Traffic diversion signage', 'Communication relay'],
+      missingInformation: ['Ground verification of pending reports', 'Official meteorological advisories if applicable'],
+      riskInterpretation:
+        'Statistical clustering reflects stored report density, NOT a scientifically validated disaster probability or confirmed emergency.',
+      escalationRecommendation: clusters.some((c) => c.riskLevel === 'Critical')
+        ? 'Escalate verified critical clusters for immediate administrator review.'
+        : 'Continue standard monitoring and verification.',
+      supportingReportIds: supportingIds,
+      uncertaintyNote: 'Generated via deterministic rule-based fallback because live Groq analysis was unavailable.',
+      provider: 'fallback_rules',
+      model: 'rule-based-fallback-v1',
+      generatedAt: new Date(),
+      disclaimer: 'AI-generated analytical recommendation only. Does not verify incidents, dispatch services, or override administrators.',
+    };
+  };
+
+  if (!hasGroqKey() || !clusters.length) return buildFallback();
+
+  const systemPrompt = `You are the CivicShield AI Civic Risk Analyst.
+Analyse ONLY the structured cluster and weather evidence provided.
+Return ONLY valid JSON:
+{
+  "clusterSummary": concise 1-2 sentence overview,
+  "geographicPatterns": [2-4 concise observations referencing actual area names and counts],
+  "frequencyChanges": 1 sentence summarizing historical comparison (say insufficient if prior=0),
+  "contributingFactors": [1-4 cautious possible factors],
+  "recommendedActions": [3-5 non-automated administrator actions],
+  "suggestedDepartments": [1-3 internal CivicShield coordination teams],
+  "suggestedResources": [2-4 general resource categories],
+  "missingInformation": [1-4 data gaps],
+  "riskInterpretation": 1-2 sentences reminding that statistical density != confirmed disaster probability,
+  "escalationRecommendation": concise guidance
+}
+STRICT RULES:
+- Never fabricate counts, IDs, weather warnings, or locations.
+- Never claim emergency services are dispatched or incidents are verified by AI.`;
+
+  try {
+    const raw = await callGroqChat({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            timeWindowDays,
+            clusterCount: clusters.length,
+            topClusters: clusters.slice(0, 6).map((c) => ({
+              clusterId: c.clusterId,
+              areaLabel: c.areaLabel,
+              category: c.category,
+              riskLevel: c.riskLevel,
+              riskScore: c.riskScore,
+              reportCount: c.reportCount,
+              verifiedCount: c.verifiedCount,
+              unverifiedCount: c.unverifiedCount,
+              dataSufficiency: c.dataSufficiency,
+              historicalComparison: c.historicalComparison,
+              supportingIds: c.contributingReportIds,
+            })),
+            weather: weather
+              ? {
+                  precipitationMm: weather.precipitationMm,
+                  riskLevel: weather.riskEstimate?.level,
+                  source: weather.source,
+                }
+              : null,
+          }),
+        },
+      ],
+      temperature: 0.2,
+      jsonMode: true,
+      maxTokens: 1600,
+    });
+    const parsed = riskAnalystSchema.parse(extractJsonObject(raw));
+    return {
+      ...parsed,
+      supportingReportIds: supportingIds,
+      uncertaintyNote: 'AI interpretation is bounded by stored reports, unverified entries, and simulated demo data when included.',
+      provider: 'groq',
+      model: env.GROQ_MODEL,
+      generatedAt: new Date(),
+      disclaimer: 'AI-generated analytical recommendation only. Does not verify incidents, dispatch services, or override administrators.',
+    };
+  } catch (err) {
+    console.warn('[AI] Risk Analyst fallback:', err.message);
+    return buildFallback();
+  }
+};

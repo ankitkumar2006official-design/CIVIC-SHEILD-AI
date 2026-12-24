@@ -5,11 +5,37 @@ export const RISK_LEVELS = ['Low', 'Moderate', 'High', 'Critical'];
 const riskAssessmentSchema = new mongoose.Schema(
   {
     clusterKey: { type: String, required: true, index: true },
+    clusterId: { type: String, default: '' },
     areaLabel: { type: String, required: true },
     category: { type: String, required: true, index: true },
+    categories: { type: [String], default: [] },
     riskCategoryLabel: { type: String, required: true },
     riskLevel: { type: String, enum: RISK_LEVELS, required: true, index: true },
     riskScore: { type: Number, min: 0, max: 100, required: true },
+    severityDistribution: {
+      Critical: { type: Number, default: 0 },
+      High: { type: Number, default: 0 },
+      Medium: { type: Number, default: 0 },
+      Low: { type: Number, default: 0 },
+    },
+    firstReportedAt: { type: Date, default: null },
+    lastReportedAt: { type: Date, default: null },
+    dataSufficiency: { type: String, enum: ['Low', 'Moderate', 'Good'], default: 'Low' },
+    historicalComparison: {
+      priorPeriodCount: { type: Number, default: 0 },
+      changePercent: { type: Number, default: null },
+      note: { type: String, default: '' },
+    },
+    scoringFactors: {
+      type: [
+        {
+          factor: { type: String },
+          points: { type: Number },
+          detail: { type: String },
+        },
+      ],
+      default: [],
+    },
     centerCoordinates: {
       type: { type: String, enum: ['Point'], default: 'Point' },
       coordinates: { type: [Number], default: undefined }, // [lng, lat]
