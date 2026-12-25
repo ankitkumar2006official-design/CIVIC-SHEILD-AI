@@ -107,6 +107,9 @@ export const updateProfile = async (req, res, next) => {
       if (skills !== undefined) updates.skills = skills;
       if (availability !== undefined) updates.availability = availability;
     }
+    if (req.body.preferredLanguage !== undefined) {
+      updates.preferredLanguage = req.body.preferredLanguage;
+    }
     if (req.body.notificationPreferences !== undefined) {
       updates.notificationPreferences = {
         ...req.user.notificationPreferences?.toObject?.(),

@@ -70,6 +70,11 @@ const userSchema = new mongoose.Schema(
       enum: ['available', 'busy', 'offline'],
       default: 'available',
     },
+    preferredLanguage: {
+      type: String,
+      enum: ['en', 'hi'],
+      default: 'en',
+    },
     savedLocations: {
       type: [
         {
@@ -116,6 +121,7 @@ userSchema.methods.toSafeJSON = function () {
     location: this.location,
     skills: this.skills,
     availability: this.availability,
+    preferredLanguage: this.preferredLanguage || 'en',
     savedLocations: this.savedLocations || [],
     notificationPreferences: this.notificationPreferences || {
       inApp: true,

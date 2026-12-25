@@ -3,12 +3,16 @@ import { PhoneCall, AlertTriangle, LocateFixed, ShieldAlert, CheckCircle2 } from
 import { Layout } from '../../components/Layout';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { OFFICIAL_HELPLINES } from '../../lib/constants';
+import { LocationPickerMap } from '../../components/LocationPickerMap';
+import { INCIDENT_CATEGORIES, OFFICIAL_HELPLINES } from '../../lib/constants';
 import { api, getErrorMessage } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
+import { useLanguage } from '../../context/LanguageContext';
 
 export const SosPage = () => {
   const toast = useToast();
+  const { t } = useLanguage();
+  const [category, setCategory] = useState('Medical emergency');
   const [description, setDescription] = useState('');
   const [address, setAddress] = useState('');
   const [coords, setCoords] = useState(null);
@@ -25,6 +29,8 @@ export const SosPage = () => {
         setCoords({
           lat: Number(pos.coords.latitude.toFixed(6)),
           lng: Number(pos.coords.longitude.toFixed(6)),
+          accuracy: Math.round(pos.coords.accuracy || 0),
+          source: 'gps',
         });
         toast.success('GPS location attached with your consent.');
         setLocating(false);
@@ -39,16 +45,17 @@ export const SosPage = () => {
 
   const submitSos = async (e) => {
     e.preventDefault();
+    if (sending || submittedId) return; // Prevent accidental duplicate SOS submission
     if (!confirmed) return toast.error('Please confirm before sending an SOS report.');
     setSending(true);
     try {
       const fd = new FormData();
-      fd.append('title', 'URGENT SOS: Community assistance requested');
-      fd.append('category', 'Medical emergency');
+      fd.append('title', `URGENT SOS: ${category}`);
+      fd.append('category', category);
       fd.append('description', description.trim());
       fd.append('address', address.trim());
       fd.append('isSos', 'true');
-      fd.append('coordinateSource', coords ? 'gps' : 'none');
+      fd.append('coordinateSource', coords?.source || 'none');
       if (coords) {
         fd.append('latitude', String(coords.lat));
         fd.append('longitude', String(coords.lng));
@@ -57,7 +64,7 @@ export const SosPage = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       setSubmittedId(data.reportId);
-      toast.success(`SOS report ${data.reportId} logged with CivicShield command.`);
+      toast.success(`SOS report ${data.reportId} logged.`);
     } catch (err) {
       toast.error(getErrorMessage(err));
     } finally {
@@ -66,20 +73,13 @@ export const SosPage = () => {
   };
 
   return (
-    <Layout
-      title="Emergency SOS"
-      subtitle="Direct official helplines & high-priority community report submission."
-    >
+    <Layout title={t('sos.title')} subtitle={t('sos.subtitle')}>
       <div className="max-w-3xl mx-auto space-y-5">
         <div className="rounded-xl bg-emergency-600 text-white p-5 flex items-start gap-3">
           <ShieldAlert className="w-6 h-6 shrink-0 mt-0.5" />
           <div className="space-y-1">
-            <h2 className="text-base font-bold">Call official emergency services FIRST</h2>
-            <p className="text-xs text-emergency-100 leading-relaxed">
-              CivicShield AI does <strong>NOT</strong> automatically contact police, fire, or
-              ambulance services. If someone is in immediate danger, dial an official helpline
-              below directly.
-            </p>
+            <h2 className="text-base font-bold">{t('sos.warningTitle')}</h2>
+            <p className="text-xs text-emergency-100 leading-relaxed">{t('sos.warningBody')}</p>
           </div>
         </div>
 
@@ -101,57 +101,65 @@ export const SosPage = () => {
         {submittedId ? (
           <Card className="p-6 text-center space-y-3">
             <CheckCircle2 className="w-10 h-10 text-teal-600 mx-auto" />
-            <h3 className="text-lg font-bold text-navy-800">SOS Report Logged</h3>
-            <p className="font-mono text-base font-bold bg-navy-800 text-teal-400 inline-block px-4 py-1.5 rounded-lg">
-              {submittedId}
-            </p>
+            <h3 className="text-lg font-bold text-navy-800">{t('sos.loggedTitle')}</h3>
+            <p className="font-mono text-base font-bold bg-navy-800 text-teal-400 inline-block px-4 py-1.5 rounded-lg">{submittedId}</p>
             <p className="text-xs text-slate-600 max-w-md mx-auto">
-              Logged inside CivicShield AI and flagged for administrator review. Remember: external
-              emergency services were NOT dispatched by this platform.
+              Logged inside CivicShield AI and flagged for administrator review. External emergency services were NOT dispatched automatically.
             </p>
+            <Button variant="secondary" size="sm" onClick={() => { setSubmittedId(''); setConfirmed(false); setDescription(''); }}>
+              Submit a New SOS Report
+            </Button>
           </Card>
         ) : (
           <Card className="p-6 space-y-4">
             <h3 className="text-sm font-bold text-navy-800 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-emergency-500" />
-              Log an Urgent CivicShield SOS Report
+              {t('sos.formTitle')}
             </h3>
             <form onSubmit={submitSos} className="space-y-4">
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                aria-label="Emergency category"
+              >
+                {INCIDENT_CATEGORIES.map((c) => <option key={c} value={c}>{t(`categories.${c}`, c)}</option>)}
+              </select>
               <textarea
                 required
                 minLength={10}
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe the immediate situation, injuries or hazards, and exact landmarks (English, Hindi, or Hinglish)…"
+                placeholder={t('sos.descPlaceholder')}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
               <div className="flex flex-wrap gap-2">
                 <input
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
-                  placeholder="Exact address / landmark"
+                  placeholder={t('sos.addressPlaceholder')}
                   className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
-                <Button variant="secondary" loading={locating} onClick={grabGps}>
+                <Button type="button" variant="secondary" loading={locating} onClick={grabGps}>
                   <LocateFixed className="w-4 h-4" />
-                  {coords ? `${coords.lat}, ${coords.lng}` : 'Share GPS'}
+                  {coords ? `${coords.lat}, ${coords.lng}` : t('sos.shareGps')}
                 </Button>
               </div>
+              <LocationPickerMap
+                latitude={coords?.lat ?? null}
+                longitude={coords?.lng ?? null}
+                onPick={(lat, lng, source) => setCoords({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)), source })}
+              />
+              {coords?.accuracy > 0 && (
+                <p className="text-[11px] font-mono text-teal-700">GPS accuracy: ±{coords.accuracy}m</p>
+              )}
               <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(e) => setConfirmed(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  I understand this submits a high-priority report to CivicShield AI administrators
-                  only and does <strong>not</strong> automatically dispatch official emergency services.
-                </span>
+                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5" />
+                <span>{t('sos.confirmLabel')}</span>
               </label>
               <Button type="submit" variant="emergency" size="lg" loading={sending} className="w-full">
-                Confirm & Submit SOS Report
+                {t('sos.submitBtn')}
               </Button>
             </form>
           </Card>

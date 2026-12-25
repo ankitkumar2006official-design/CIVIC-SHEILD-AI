@@ -35,6 +35,7 @@ export const updateProfileSchema = z.object({
   serviceArea: z.string().trim().max(120).optional(),
   skills: z.array(z.string().trim().max(60)).max(15).optional(),
   availability: z.enum(['available', 'busy', 'offline']).optional(),
+  preferredLanguage: z.enum(['en', 'hi']).optional(),
   notificationPreferences: z
     .object({
       inApp: z.boolean().optional(),

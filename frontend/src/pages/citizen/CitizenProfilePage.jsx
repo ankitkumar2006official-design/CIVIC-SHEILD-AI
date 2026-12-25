@@ -5,16 +5,20 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { useLanguage } from '../../context/LanguageContext';
+import { SUPPORTED_LANGUAGES } from '../../i18n/translations';
 import { api, getErrorMessage, resolveMediaUrl } from '../../lib/api';
 
 export const CitizenProfilePage = () => {
   const { user, updateLocalUser } = useAuth();
   const toast = useToast();
+  const { lang, setLanguage, t } = useLanguage();
   const [form, setForm] = useState({
     name: user?.name || '',
     phone: user?.phone || '',
     city: user?.location?.city || '',
     address: user?.location?.address || '',
+    preferredLanguage: user?.preferredLanguage || lang || 'en',
     notificationPreferences: {
       inApp: user?.notificationPreferences?.inApp ?? true,
       browserPush: user?.notificationPreferences?.browserPush ?? false,
@@ -32,6 +36,9 @@ export const CitizenProfilePage = () => {
     try {
       const { data } = await api.patch('/auth/profile', form);
       updateLocalUser(data.user);
+      if (form.preferredLanguage && form.preferredLanguage !== lang) {
+        setLanguage(form.preferredLanguage);
+      }
       toast.success('Profile & preferences updated.');
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -142,6 +149,27 @@ export const CitizenProfilePage = () => {
                 <label className="block text-xs font-semibold text-navy-800 mb-1">Area / Address</label>
                 <input value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
               </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100">
+              <label className="block text-xs font-semibold text-navy-800 mb-1">
+                {t('nav.language', 'Preferred Language')}
+              </label>
+              <select
+                value={form.preferredLanguage}
+                onChange={(e) => {
+                  const nextLang = e.target.value;
+                  setForm((f) => ({ ...f, preferredLanguage: nextLang }));
+                  setLanguage(nextLang);
+                }}
+                className="w-full sm:w-56 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                {SUPPORTED_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label} ({l.full})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="pt-2 border-t border-slate-100 space-y-2">

@@ -5,6 +5,7 @@ import { ToastProvider } from './context/ToastContext';
 import { SocketProvider } from './context/SocketContext';
 import { DemoProvider } from './context/DemoContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { LanguageProvider } from './context/LanguageContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 
 import { LandingPage } from './pages/LandingPage';
@@ -52,8 +53,9 @@ export default function App() {
       <ThemeProvider>
         <ToastProvider>
           <AuthProvider>
-            <DemoProvider>
-              <SocketProvider>
+            <LanguageProvider>
+              <DemoProvider>
+                <SocketProvider>
                 <Routes>
                   {/* Public */}
                   <Route path="/" element={<LandingPage />} />
@@ -297,6 +299,7 @@ export default function App() {
                 </Routes>
               </SocketProvider>
             </DemoProvider>
+            </LanguageProvider>
           </AuthProvider>
         </ToastProvider>
       </ThemeProvider>

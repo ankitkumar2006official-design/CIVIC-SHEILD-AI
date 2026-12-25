@@ -89,6 +89,25 @@ html.dark textarea {
   box-shadow: 0 4px 12px rgba(16, 27, 53, 0.25);
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #16B8A6;
+  outline-offset: 2px;
+}
+
 /* Subtle scrollbar */
 ::-webkit-scrollbar {
   width: 7px;

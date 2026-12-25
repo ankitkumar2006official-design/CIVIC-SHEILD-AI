@@ -155,6 +155,7 @@ export const IncidentDetailModal = ({ incident, onClose, onRefresh, footer }) =>
                   <img
                     src={resolveMediaUrl(url)}
                     alt={`Incident attachment ${idx + 1}`}
+                    loading="lazy"
                     className="w-full h-28 object-cover"
                   />
                 </button>

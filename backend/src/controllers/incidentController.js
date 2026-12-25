@@ -298,9 +298,19 @@ export const getIncidents = async (req, res, next) => {
       Incident.countDocuments(filter),
     ]);
 
+    const sanitizedIncidents = isAdmin
+      ? incidents
+      : incidents.map((doc) => {
+          const obj = doc.toObject ? doc.toObject() : { ...doc };
+          if (obj.isAnonymous) {
+            obj.reportedBy = { name: 'Anonymous Citizen' };
+          }
+          return obj;
+        });
+
     res.json({
       success: true,
-      incidents,
+      incidents: sanitizedIncidents,
       pagination: {
         page,
         limit,
@@ -440,9 +450,15 @@ export const getIncidentById = async (req, res, next) => {
       });
     }
 
+    const resultIncident = incident.toObject ? incident.toObject() : { ...incident };
+    if (resultIncident.isAnonymous && !isAdmin && !isOwner) {
+      resultIncident.reportedBy = { name: 'Anonymous Citizen' };
+      delete resultIncident.contactDetails;
+    }
+
     res.json({
       success: true,
-      incident,
+      incident: resultIncident,
     });
   } catch (err) {
     next(err);

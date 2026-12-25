@@ -29,6 +29,7 @@ import {
   Settings,
   GitCompareArrows,
   Clock,
+  Globe,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { NotificationBell } from './NotificationBell';
@@ -36,6 +37,8 @@ import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { useDemo } from '../context/DemoContext';
 import { useTheme } from '../context/ThemeContext';
+import { useLanguage } from '../context/LanguageContext';
+import { SUPPORTED_LANGUAGES } from '../i18n/translations';
 
 const NAV_BY_ROLE = {
   citizen: [
@@ -85,6 +88,7 @@ export const Layout = ({ title, subtitle, actions, children }) => {
   const { connected } = useSocket();
   const { includeDemo, setIncludeDemo } = useDemo();
   const { isDark, toggleTheme } = useTheme();
+  const { lang, setLanguage, t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -156,7 +160,27 @@ export const Layout = ({ title, subtitle, actions, children }) => {
             }
           >
             <Icon className="w-4 h-4 shrink-0" />
-            {(isMobile || !collapsed) && <span className="truncate">{label}</span>}
+            {
+              (isMobile || !collapsed) && (
+                <span className="truncate">
+                  {t(
+                    {
+                      '/citizen': 'nav.dashboard',
+                      '/citizen/sos': 'nav.sos',
+                      '/citizen/report': 'nav.report',
+                      '/citizen/my-reports': 'nav.myReports',
+                      '/citizen/nearby': 'nav.gisMap',
+                      '/risk-intelligence': 'nav.risk',
+                      '/facilities': 'nav.facilities',
+                      '/weather': 'nav.weather',
+                      '/notifications': 'nav.notifications',
+                      '/citizen/profile': 'nav.profile',
+                    }[to] || '',
+                    label
+                  )}
+                </span>
+              )
+            }
           </NavLink>
         ))}
       </nav>
@@ -180,7 +204,7 @@ export const Layout = ({ title, subtitle, actions, children }) => {
           className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-navy-100 hover:text-white hover:bg-emergency-600/90 transition-colors border border-navy-600/60"
         >
           <LogOut className="w-3.5 h-3.5" />
-          {(isMobile || !collapsed) && 'Sign Out'}
+          {(isMobile || !collapsed) && t('signOut', 'Sign Out')}
         </button>
       </div>
     </div>
@@ -256,6 +280,24 @@ export const Layout = ({ title, subtitle, actions, children }) => {
                   {includeDemo ? 'Demo: Shown' : 'Real Only'}
                 </button>
               )}
+
+              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-navy-600 bg-slate-50 dark:bg-navy-900 p-0.5 text-[11px] font-semibold" role="group" aria-label="Language switcher">
+                <Globe className="w-3.5 h-3.5 text-slate-400 ml-1.5 mr-1 hidden sm:inline" />
+                {SUPPORTED_LANGUAGES.map((l) => (
+                  <button
+                    key={l.code}
+                    type="button"
+                    onClick={() => setLanguage(l.code)}
+                    className={`px-2 py-1 rounded-md transition-colors ${
+                      lang === l.code
+                        ? 'bg-navy-800 text-teal-400'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-navy-800'
+                    }`}
+                  >
+                    {l.label}
+                  </button>
+                ))}
+              </div>
 
               <button
                 onClick={toggleTheme}
