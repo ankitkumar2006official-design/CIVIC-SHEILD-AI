@@ -1,21 +1,38 @@
+import crypto from 'node:crypto';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { INCIDENT_CATEGORIES, SEVERITY_LEVELS } from '../models/Incident.js';
 
+export const ANALYSIS_VERSION = '2.0';
+export const PRIORITY_LEVELS = ['P1 - Immediate', 'P2 - Urgent', 'P3 - Standard', 'P4 - Routine'];
+
 const aiClassificationSchema = z.object({
   category: z.enum(INCIDENT_CATEGORIES),
+  subcategory: z.string().max(80).optional().default(''),
   severity: z.enum(SEVERITY_LEVELS),
   confidence: z.number().min(0).max(1),
   summary: z.string().min(5).max(400),
   translatedSummary: z.string().max(400).optional().default(''),
   detectedLanguage: z.enum(['en', 'hi', 'hinglish', 'mixed']).optional().default('en'),
+  urgencyIndicators: z.array(z.string().max(100)).max(6).optional().default([]),
+  locationEntities: z.array(z.string().max(100)).max(6).optional().default([]),
+  peopleAffectedEstimate: z.string().max(120).optional().default(''),
+  potentialHazards: z.array(z.string().max(100)).max(6).optional().default([]),
+  recommendedDepartment: z.string().max(120).optional().default('Disaster Management Desk'),
+  suggestedPriority: z.enum(PRIORITY_LEVELS).optional().default('P3 - Standard'),
   assistanceRequired: z.array(z.string().max(100)).max(6).default([]),
   keywords: z.array(z.string().max(50)).max(10).default([]),
   explanation: z.string().max(400).optional().default(''),
-  missingInfo: z.array(z.string().max(120)).max(5).optional().default([]),
+  missingInfo: z.array(z.string().max(120)).max(6).optional().default([]),
   verificationPriority: z.enum(['Urgent', 'High', 'Standard', 'Low']).optional().default('Standard'),
   recommendedSkills: z.array(z.string().max(60)).max(5).optional().default([]),
   requiresHumanVerification: z.boolean().default(true),
+});
+
+const clarificationQuestionsSchema = z.object({
+  missingDetails: z.array(z.string().max(160)).max(6).default([]),
+  questions: z.array(z.string().max(220)).min(1).max(6),
+  rationale: z.string().max(300).optional().default(''),
 });
 
 const aiDuplicateComparisonSchema = z.object({
@@ -33,7 +50,69 @@ const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const hasGroqKey = () => Boolean(env.GROQ_API_KEY && env.GROQ_API_KEY.trim().length > 10);
 
 const VISION_CAPABLE_HINT = /vision|llava|llama-4-scout|llama-4-maverick|pixtral/i;
-const isVisionModel = () => VISION_CAPABLE_HINT.test(env.GROQ_MODEL || '');
+const getConfiguredVisionModel = () => {
+  if (env.GROQ_VISION_MODEL && env.GROQ_VISION_MODEL.trim()) return env.GROQ_VISION_MODEL.trim();
+  if (VISION_CAPABLE_HINT.test(env.GROQ_MODEL || '')) return env.GROQ_MODEL;
+  return '';
+};
+const isVisionModel = () => Boolean(getConfiguredVisionModel());
+
+// Short-TTL in-memory cache to avoid redundant Groq calls for identical prompts
+const AI_CACHE_TTL_MS = 5 * 60 * 1000;
+const AI_CACHE_MAX = 100;
+const aiCache = new Map();
+
+const getCacheKey = (prefix, payload) =>
+  `${prefix}:${crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex')}`;
+
+const readCache = (key) => {
+  const entry = aiCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    aiCache.delete(key);
+    return null;
+  }
+  return entry.value;
+};
+
+const writeCache = (key, value) => {
+  if (aiCache.size >= AI_CACHE_MAX) {
+    const oldestKey = aiCache.keys().next().value;
+    if (oldestKey) aiCache.delete(oldestKey);
+  }
+  aiCache.set(key, { value, expiresAt: Date.now() + AI_CACHE_TTL_MS });
+};
+
+/**
+ * Strip control chars, enforce max length, and redact obvious email/phone PII
+ * before sending citizen text to an external LLM provider.
+ */
+const sanitizePromptText = (raw, maxLen = 2000) => {
+  return String(raw || '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email-redacted]')
+    .replace(/(?:\+91[\s-]?)?[6-9]\d{9}\b/g, '[phone-redacted]')
+    .trim()
+    .slice(0, maxLen);
+};
+
+const DEPT_BY_CATEGORY = {
+  Flood: 'Disaster Management Desk',
+  Fire: 'Fire Response Liaison',
+  'Road accident': 'Police & Traffic Liaison',
+  'Medical emergency': 'Medical Response Liaison',
+  'Road blockage': 'Municipal Maintenance',
+  'Fallen tree': 'Municipal Maintenance',
+  'Infrastructure damage': 'Infrastructure Assessment Team',
+  Other: 'Disaster Management Desk',
+};
+
+const PRIORITY_BY_SEVERITY = {
+  Critical: 'P1 - Immediate',
+  High: 'P2 - Urgent',
+  Medium: 'P3 - Standard',
+  Low: 'P4 - Routine',
+};
 
 const detectLanguageHeuristic = (text) => {
   const hasDevanagari = /[\u0900-\u097F]/.test(text);
@@ -93,14 +172,28 @@ const callGroqChat = async ({ messages, temperature = 0.2, jsonMode = false, max
     }
   };
 
+  const sendWithRetry = async (useJsonFormat, attempt = 0) => {
+    try {
+      return await sendRequest(useJsonFormat);
+    } catch (err) {
+      const transient =
+        err.name === 'AbortError' || [429, 502, 503, 504].includes(err.status);
+      if (transient && attempt < 1) {
+        await new Promise((r) => setTimeout(r, 650 * (attempt + 1)));
+        return sendWithRetry(useJsonFormat, attempt + 1);
+      }
+      throw err;
+    }
+  };
+
   try {
-    return await sendRequest(jsonMode);
+    return await sendWithRetry(jsonMode);
   } catch (err) {
     // Reasoning models can occasionally fail Groq's strict server-side JSON validator
     // on multilingual text; retry once without response_format and validate via Zod locally.
     if (jsonMode && err.status === 400 && String(err.body || '').includes('json_validate_failed')) {
       console.warn('[AI] Retrying Groq request without strict json_object response_format...');
-      return await sendRequest(false);
+      return await sendWithRetry(false);
     }
     throw err;
   }
@@ -228,14 +321,41 @@ const runFallbackClassification = ({ title = '', description = '', categoryHint 
   if (!/near|sector|road|lane|gate|block|ward|junction|अंडरपास|रोड|सेक्टर/i.test(`${title} ${description}`)) {
     missingInfo.push('Exact landmark or street confirmation');
   }
+  if (!/injur|hurt|casualt|trapped|safe|घायल|चोट|फंसे|सुरक्षित/i.test(description)) {
+    missingInfo.push('Whether anyone is injured or trapped');
+  }
+
+  const urgencyIndicators = [];
+  if (criticalTerms.some((t) => text.includes(t))) urgencyIndicators.push('Life-safety keyword indicator detected');
+  if (/trapped|फंसे/i.test(text)) urgencyIndicators.push('Possible entrapment mentioned');
+  if (/rising|spreading|increasing|बढ़ रहा|फैल/i.test(text)) urgencyIndicators.push('Escalating hazard wording');
+
+  const potentialHazards = [];
+  if (/electric|wire|pole|bijli|बिजली|तार/i.test(text)) potentialHazards.push('Electrical hazard risk');
+  if (/smoke|fire|gas|aag|आग|धुआं/i.test(text)) potentialHazards.push('Fire / smoke / fume hazard');
+  if (/block|jam|debris|बंद|जाम/i.test(text)) potentialHazards.push('Traffic / emergency access obstruction');
+  if (/water|flood|पानी|बाढ़/i.test(text)) potentialHazards.push('Standing or moving water hazard');
+
+  const peopleMatch = description.match(/\b(\d{1,3})\s*(?:people|persons|injured|trapped|families|log|लोग|घायल|परिवार)\b/i);
+  const peopleAffectedEstimate = peopleMatch ? `Explicitly mentioned in report: "${peopleMatch[0]}"` : '';
+
+  const locationMatch = `${title} ${description}`.match(/(?:near|at|opposite|behind|sector|ward|road|gate|bridge|underpass)\s+[\p{L}\p{N}\s-]{2,30}/giu) || [];
+  const locationEntities = [...new Set(locationMatch.map((m) => m.trim()))].slice(0, 4);
 
   return {
     category,
+    subcategory: matched?.category ? `${matched.category} — general` : 'Unclassified civic hazard',
     severity,
     confidence: Number((matched ? Math.min(0.72, 0.48 + bestHits * 0.08) : 0.35).toFixed(2)),
     summary,
     translatedSummary,
     detectedLanguage,
+    urgencyIndicators,
+    locationEntities,
+    peopleAffectedEstimate,
+    potentialHazards,
+    recommendedDepartment: DEPT_BY_CATEGORY[category] || 'Disaster Management Desk',
+    suggestedPriority: PRIORITY_BY_SEVERITY[severity] || 'P3 - Standard',
     assistanceRequired:
       matched?.assistance || ['Human verification assessment', 'Local situation check'],
     keywords: keywords.length ? keywords : [category.toLowerCase()],
@@ -245,18 +365,29 @@ const runFallbackClassification = ({ title = '', description = '', categoryHint 
     recommendedSkills: matched?.skills || ['Community Communication'],
     visionSupported: isVisionModel(),
     visionNote: isVisionModel()
-      ? 'Configured model supports vision input.'
+      ? `Configured vision model (${getConfiguredVisionModel()}) is available.`
       : `Configured model (${env.GROQ_MODEL}) is text-only; uploaded photographs are stored for human review rather than AI vision classification.`,
     requiresHumanVerification: true,
     provider: 'fallback_rules',
     model: 'rule-based-fallback-v1',
+    analysisVersion: ANALYSIS_VERSION,
     analyzedAt: new Date(),
   };
 };
 
-export const analyzeIncidentWithAI = async ({ title = '', description = '', categoryHint, address = '' }) => {
+export const analyzeIncidentWithAI = async ({ title = '', description = '', categoryHint, address = '', skipCache = false }) => {
+  const cleanTitle = sanitizePromptText(title, 160);
+  const cleanDesc = sanitizePromptText(description, 2500);
+  const cleanAddr = sanitizePromptText(address, 260);
+
   if (!hasGroqKey()) {
-    return runFallbackClassification({ title, description, categoryHint });
+    return runFallbackClassification({ title: cleanTitle, description: cleanDesc, categoryHint });
+  }
+
+  const cacheKey = getCacheKey('classify-v2', { cleanTitle, cleanDesc, categoryHint, cleanAddr });
+  if (!skipCache) {
+    const cached = readCache(cacheKey);
+    if (cached) return { ...cached, cached: true };
   }
 
   const systemPrompt = `You are the incident triage engine for CivicShield AI, a community emergency intelligence platform.
@@ -264,15 +395,22 @@ Analyse the citizen report (which may be in English, Hindi Devanagari, Hinglish 
 Return ONLY a valid JSON object matching this exact schema:
 {
   "category": one of ${JSON.stringify(INCIDENT_CATEGORIES)},
+  "subcategory": short specific subtype (e.g., "Urban street waterlogging", "Electrical pole spark", "Blocked arterial road"),
   "severity": one of ${JSON.stringify(SEVERITY_LEVELS)},
   "confidence": number between 0 and 1 (classification confidence ONLY, NOT real-world severity),
   "summary": concise 1-sentence English summary (<= 220 chars) for administrators,
   "translatedSummary": if original text contains Hindi or Hinglish, provide normalised English translation summary; otherwise empty string "",
   "detectedLanguage": "en" | "hi" | "hinglish" | "mixed",
+  "urgencyIndicators": array of 0-4 specific urgency signals found IN the text (empty if none),
+  "locationEntities": array of 0-4 landmarks/roads/sectors explicitly mentioned in the text,
+  "peopleAffectedEstimate": string ONLY if report explicitly mentions a count (e.g., "3 injured mentioned"); otherwise "",
+  "potentialHazards": array of 0-4 plausible secondary safety hazards (e.g., "Slip/submerged drain hazard"),
+  "recommendedDepartment": one of ["Fire Response Liaison", "Medical Response Liaison", "Police & Traffic Liaison", "Municipal Maintenance", "Disaster Management Desk", "Infrastructure Assessment Team"],
+  "suggestedPriority": one of ${JSON.stringify(PRIORITY_LEVELS)},
   "assistanceRequired": array of 2-4 cautious, non-assumptive assessment/support items,
   "keywords": array of 3-6 concise lowercase keywords,
   "explanation": brief 1-sentence rationale for the preliminary severity estimate,
-  "missingInfo": array of 0-3 helpful details the verifier may request (e.g., exact landmark, injuries status),
+  "missingInfo": array of 0-4 helpful details the verifier may request (e.g., exact landmark, injuries status, road blockage status),
   "verificationPriority": "Urgent" | "High" | "Standard" | "Low",
   "recommendedSkills": array of 1-3 safe community volunteer skills (e.g. "First Aid Awareness", "Traffic Guidance", "Crowd Guidance", "Relief Distribution", "Hindi & English"),
   "requiresHumanVerification": true
@@ -280,13 +418,13 @@ Return ONLY a valid JSON object matching this exact schema:
 Rules:
 - Never claim emergency services have been dispatched.
 - Do not confuse AI confidence with emergency severity.
-- Always set requiresHumanVerification to true.
-- Preserve accuracy: do not invent addresses, casualties, or photo contents.`;
+- Never invent addresses, casualties, affected counts, or photo contents.
+- Always set requiresHumanVerification to true.`;
 
-  const userPrompt = `Title: ${title || 'Not provided'}
+  const userPrompt = `Title: ${cleanTitle || 'Not provided'}
 User-selected category: ${categoryHint || 'Not provided'}
-Location description: ${address || 'Not provided'}
-Report description: ${description}`;
+Location description: ${cleanAddr || 'Not provided'}
+Report description: ${cleanDesc}`;
 
   try {
     const raw = await callGroqChat({
@@ -296,26 +434,33 @@ Report description: ${description}`;
       ],
       temperature: 0.1,
       jsonMode: true,
-      maxTokens: 1500,
+      maxTokens: 1600,
     });
 
     const parsedJson = extractJsonObject(raw);
     const validated = aiClassificationSchema.parse(parsedJson);
 
-    return {
+    const result = {
       ...validated,
+      recommendedDepartment:
+        validated.recommendedDepartment || DEPT_BY_CATEGORY[validated.category] || 'Disaster Management Desk',
+      suggestedPriority:
+        validated.suggestedPriority || PRIORITY_BY_SEVERITY[validated.severity] || 'P3 - Standard',
       visionSupported: isVisionModel(),
       visionNote: isVisionModel()
-        ? 'Configured model supports vision input.'
+        ? `Configured vision model (${getConfiguredVisionModel()}) is available.`
         : `Configured model (${env.GROQ_MODEL}) is text-only; uploaded photographs are preserved for human verifier inspection.`,
       requiresHumanVerification: true,
       provider: 'groq',
       model: env.GROQ_MODEL,
+      analysisVersion: ANALYSIS_VERSION,
       analyzedAt: new Date(),
     };
+    writeCache(cacheKey, result);
+    return result;
   } catch (err) {
     console.warn('[AI] Groq classification unavailable, falling back to rules:', err.message);
-    const fallback = runFallbackClassification({ title, description, categoryHint });
+    const fallback = runFallbackClassification({ title: cleanTitle, description: cleanDesc, categoryHint });
     return {
       ...fallback,
       fallbackReason: err.message,
@@ -486,8 +631,257 @@ export const getAiStatus = () => ({
   model: env.GROQ_MODEL,
   mode: hasGroqKey() ? 'groq' : 'fallback_rules',
   visionSupported: isVisionModel(),
+  visionModel: getConfiguredVisionModel() || null,
+  visionNote: isVisionModel()
+    ? `Vision model configured: ${getConfiguredVisionModel()}.`
+    : `No vision-capable model is configured for ${env.GROQ_MODEL} (text-only account). Evidence analysis returns file metadata only until GROQ_VISION_MODEL is configured.`,
+  analysisVersion: ANALYSIS_VERSION,
+  cacheEnabled: true,
   supportedLanguages: ['English', 'Hindi', 'Hinglish'],
 });
+
+/**
+ * Deterministic safety-floor priority evaluator combined with AI contextual fields.
+ * Never mutates official severity or verification status.
+ */
+export const evaluateIncidentPriority = ({ incident, aiResult = null }) => {
+  const ai = aiResult || incident.aiAnalysis || {};
+  const baseSeverity = ai.severity || incident.severity || 'Medium';
+  const reasons = [];
+  const supportingFacts = [];
+  let suggestedPriority = PRIORITY_BY_SEVERITY[baseSeverity] || 'P3 - Standard';
+  let safetyFloorApplied = false;
+
+  if (incident.isSos) {
+    suggestedPriority = 'P1 - Immediate';
+    safetyFloorApplied = true;
+    reasons.push('Deterministic safety floor: SOS report flagged for immediate human review.');
+    supportingFacts.push('Submitted via Emergency SOS workflow');
+  }
+
+  if (['Fire', 'Medical emergency'].includes(ai.category || incident.category) && suggestedPriority === 'P4 - Routine') {
+    suggestedPriority = 'P2 - Urgent';
+    safetyFloorApplied = true;
+    reasons.push('Deterministic safety floor: Fire/Medical categories cannot be assigned Routine priority.');
+  }
+
+  if (ai.urgencyIndicators?.length) {
+    supportingFacts.push(`Urgency signals: ${ai.urgencyIndicators.join(', ')}`);
+  }
+  if (ai.potentialHazards?.length) {
+    supportingFacts.push(`Potential hazards: ${ai.potentialHazards.join(', ')}`);
+  }
+  if (incident.imageUrls?.length || incident.videoUrls?.length) {
+    supportingFacts.push(`Attached media: ${incident.imageUrls?.length || 0} photo(s), ${incident.videoUrls?.length || 0} video(s)`);
+  }
+  if (incident.coordinates?.coordinates?.length === 2) {
+    supportingFacts.push(`Stored GPS coordinates (${incident.coordinateSource || 'provided'})`);
+  }
+
+  reasons.push(
+    ai.explanation ||
+      `Preliminary AI severity estimate (${baseSeverity}) maps to ${PRIORITY_BY_SEVERITY[baseSeverity] || 'P3 - Standard'}.`
+  );
+
+  const missingInformation = ai.missingInfo?.length
+    ? ai.missingInfo
+    : [
+        ...(incident.address ? [] : ['Street address or nearby landmark missing']),
+        ...(incident.imageUrls?.length ? [] : ['No photo evidence attached']),
+      ];
+
+  const uncertainty =
+    incident.verificationStatus === 'Verified'
+      ? 'Incident verified by administrator; priority recommendation remains advisory.'
+      : 'Unverified citizen report — priority is a preliminary triage recommendation only.';
+
+  const recommendedNextAction =
+    suggestedPriority === 'P1 - Immediate'
+      ? 'Review immediately, verify details, and remind citizen to dial official emergency services (112) if life-safety risk exists.'
+      : suggestedPriority === 'P2 - Urgent'
+      ? 'Prioritise human verification and check duplicate links / available responders.'
+      : 'Queue for standard verification and request missing details if needed.';
+
+  return {
+    suggestedPriority,
+    citizenReportedCategory: incident.category,
+    adminApprovedPriority: incident.approvedPriority || null,
+    safetyFloorApplied,
+    reasons,
+    supportingFacts,
+    missingInformation,
+    uncertainty,
+    recommendedNextAction,
+    evaluatedAt: new Date(),
+  };
+};
+
+/**
+ * Integration-ready multimodal evidence analyzer.
+ * Strictly honest: when no vision-capable model is configured, returns
+ * supported: false with deterministic upload metadata only — NEVER fabricates visual findings.
+ */
+export const analyzeImageEvidenceWithAI = async ({ incident }) => {
+  const visionModel = getConfiguredVisionModel();
+  const images = incident.imageUrls || [];
+  const videos = incident.videoUrls || [];
+  const integrity = incident.mediaIntegrity || [];
+
+  const qualityWarnings = [];
+  if (!images.length && !videos.length) {
+    qualityWarnings.push('No photo or video evidence attached to this report.');
+  }
+  for (const m of integrity) {
+    if (m.sizeBytes && m.sizeBytes < 15 * 1024) {
+      qualityWarnings.push(`Attached file (${m.mimeType}) is very small (${Math.round(m.sizeBytes / 1024)} KB) and may be low resolution.`);
+    }
+  }
+
+  const metadataSummary = {
+    photoCount: images.length,
+    videoCount: videos.length,
+    totalSizeKb: Math.round(integrity.reduce((acc, m) => acc + (m.sizeBytes || 0), 0) / 1024),
+    mimeTypes: [...new Set(integrity.map((m) => m.mimeType).filter(Boolean))],
+    integrityHashesRecorded: integrity.filter((m) => m.sha256 && m.sha256 !== 'unavailable').length,
+  };
+
+  if (!visionModel) {
+    return {
+      supported: false,
+      status: 'vision_provider_not_configured',
+      provider: 'none',
+      model: env.GROQ_MODEL,
+      configuredVisionModel: null,
+      imageDescription: '',
+      observedVisualEvidence: [],
+      possibleIncidentCategory: null,
+      potentialSafetyConcerns: [],
+      imageQualityWarnings: qualityWarnings,
+      metadataSummary,
+      uncertainty:
+        'Automated AI visual inspection was NOT performed because no vision-capable model is currently available/configured on the active Groq account.',
+      note:
+        'Integration-ready architecture: set GROQ_VISION_MODEL to a supported vision model (when available on your provider) to enable multimodal image analysis. Uploaded media remains intact for human verifier inspection.',
+      analyzedAt: new Date(),
+      disclaimer:
+        'File metadata and SHA-256 hashes verify post-upload integrity only — they do NOT prove photo authenticity or identify individuals.',
+    };
+  }
+
+  // If a vision-capable model IS configured in the future, it would be invoked here
+  // with strict non-identification & preliminary-evidence rules.
+  return {
+    supported: true,
+    status: 'vision_model_configured_manual_hook',
+    provider: 'groq',
+    model: visionModel,
+    configuredVisionModel: visionModel,
+    imageDescription: '',
+    observedVisualEvidence: [],
+    possibleIncidentCategory: null,
+    potentialSafetyConcerns: [],
+    imageQualityWarnings: qualityWarnings,
+    metadataSummary,
+    uncertainty:
+      'Vision model identifier is configured; live base64 image dispatch hook requires verified vision endpoint testing before enabling automatic visual claims.',
+    note: 'Human verification remains mandatory for all uploaded evidence.',
+    analyzedAt: new Date(),
+    disclaimer:
+      'Preliminary AI vision analysis cannot prove an emergency, verify authenticity, or identify individuals.',
+  };
+};
+
+/**
+ * Generate specific missing-information & clarification questions for admins.
+ */
+export const generateClarificationQuestionsWithAI = async ({ incident }) => {
+  const buildFallback = () => {
+    const missingDetails = [];
+    const questions = [];
+
+    if (!incident.address || incident.address.trim().length < 6) {
+      missingDetails.push('Exact street address or landmark is unclear.');
+      questions.push('Could you share the nearest well-known landmark, building, or cross-street?');
+    }
+    if (!incident.imageUrls?.length && !incident.videoUrls?.length) {
+      missingDetails.push('No supporting photograph or short video attached.');
+      questions.push('If it is safe to do so, can you upload a clear photo showing the current condition?');
+    }
+    if (incident.category === 'Flood') {
+      missingDetails.push('Water depth and passability not clearly specified.');
+      questions.push('Roughly how deep is the water (ankle/knee/waist level), and is the road passable for vehicles?');
+    } else if (incident.category === 'Fallen tree' || incident.category === 'Road blockage') {
+      missingDetails.push('Road lane blockage and powerline proximity not confirmed.');
+      questions.push('Is the entire road blocked or one lane open? Are any electrical wires affected?');
+    } else if (incident.category === 'Fire' || incident.category === 'Medical emergency') {
+      missingDetails.push('Official emergency helpline contact status not confirmed.');
+      questions.push('Have official emergency services (101 Fire / 108 Ambulance / 112) already been contacted?');
+    }
+    if (!/injur|hurt|casualt|safe|घायल|सुरक्षित/i.test(incident.description || '')) {
+      missingDetails.push('Injury or entrapment status not mentioned.');
+      questions.push('Is anyone injured, trapped, or in immediate danger at the location?');
+    }
+    if (questions.length === 0) {
+      questions.push('Are conditions currently worsening, stable, or improving since your report?');
+    }
+
+    return {
+      missingDetails: missingDetails.slice(0, 6),
+      questions: questions.slice(0, 5),
+      rationale: 'Generated via deterministic report-quality checklist.',
+      provider: 'fallback_rules',
+      model: 'rule-based-fallback-v1',
+      generatedAt: new Date(),
+    };
+  };
+
+  if (!hasGroqKey()) return buildFallback();
+
+  const systemPrompt = `You assist CivicShield AI administrators in requesting missing, safety-relevant clarification from citizens.
+Return ONLY valid JSON:
+{
+  "missingDetails": [1-5 concise missing facts],
+  "questions": [2-5 polite, specific, plain-language clarification questions],
+  "rationale": 1 concise sentence explaining why these details help human verification
+}
+Rules:
+- Never ask for sensitive private info (ID numbers, passwords, bank details).
+- Never claim emergency services have been dispatched.
+- Tailor questions to the incident category and what is ACTUALLY missing from the report.`;
+
+  try {
+    const raw = await callGroqChat({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            category: incident.category,
+            title: sanitizePromptText(incident.title, 160),
+            description: sanitizePromptText(incident.description, 1500),
+            address: sanitizePromptText(incident.address, 200),
+            hasGps: Boolean(incident.coordinates?.coordinates?.length === 2),
+            hasPhotos: Boolean(incident.imageUrls?.length),
+            hasVideos: Boolean(incident.videoUrls?.length),
+          }),
+        },
+      ],
+      temperature: 0.2,
+      jsonMode: true,
+      maxTokens: 900,
+    });
+    const parsed = clarificationQuestionsSchema.parse(extractJsonObject(raw));
+    return {
+      ...parsed,
+      provider: 'groq',
+      model: env.GROQ_MODEL,
+      generatedAt: new Date(),
+    };
+  } catch (err) {
+    console.warn('[AI] Clarification generator fallback:', err.message);
+    return { ...buildFallback(), fallbackReason: err.message };
+  }
+};
 
 const responsePlanSchema = z.object({
   checklist: z.array(z.string().max(180)).min(2).max(8),

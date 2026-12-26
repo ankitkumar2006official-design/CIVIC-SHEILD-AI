@@ -8,6 +8,7 @@ import {
   getIncidentById,
   updateIncidentStatus,
   addAdditionalEvidence,
+  replyToEvidenceRequest,
   getRecommendedResources,
 } from '../controllers/incidentController.js';
 import { protect, authorize } from '../middleware/auth.js';
@@ -33,6 +34,7 @@ router.post(
   createIncident
 );
 router.post('/:id/evidence', uploadIncidentImages.array('images', 4), addAdditionalEvidence);
+router.post('/:id/evidence-requests/:requestId/reply', uploadIncidentImages.array('images', 3), replyToEvidenceRequest);
 router.get('/:id/resources', getRecommendedResources);
 router.get('/:id', getIncidentById);
 router.patch(

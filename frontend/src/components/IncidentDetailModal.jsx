@@ -27,8 +27,34 @@ export const IncidentDetailModal = ({ incident, onClose, onRefresh, footer }) =>
   const [evFiles, setEvFiles] = useState([]);
   const [uploadingEv, setUploadingEv] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState('');
+  const [replyTexts, setReplyTexts] = useState({});
+  const [replyFiles, setReplyFiles] = useState({});
+  const [sendingReplyId, setSendingReplyId] = useState('');
 
   if (!incident) return null;
+
+  const submitClarificationReply = async (requestId) => {
+    const reply = (replyTexts[requestId] || '').trim();
+    const files = replyFiles[requestId] || [];
+    if (!reply && !files.length) return;
+    setSendingReplyId(requestId);
+    try {
+      const fd = new FormData();
+      fd.append('reply', reply);
+      files.forEach((f) => fd.append('images', f));
+      const { data } = await api.post(`/incidents/${incident._id}/evidence-requests/${requestId}/reply`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      toast.success('Clarification submitted.');
+      setReplyTexts((m) => ({ ...m, [requestId]: '' }));
+      setReplyFiles((m) => ({ ...m, [requestId]: [] }));
+      onRefresh?.(data.incident);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setSendingReplyId('');
+    }
+  };
 
   const coords = formatCoords(incident.coordinates);
   const ai = incident.aiAnalysis || {};
@@ -335,6 +361,69 @@ export const IncidentDetailModal = ({ incident, onClose, onRefresh, footer }) =>
                 </li>
               ))}
             </ol>
+          </div>
+        )}
+
+        {/* Structured Clarification Requests from Admin */}
+        {incident.evidenceRequests?.length > 0 && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-2.5">
+            <div className="text-xs font-bold uppercase tracking-wider text-amber-900">
+              Information Requests from Administrator ({incident.evidenceRequests.length})
+            </div>
+            {incident.evidenceRequests.map((req) => (
+              <div key={req._id} className="rounded-lg border border-amber-200 bg-white p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold text-navy-900">{req.question}</p>
+                  <span
+                    className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      req.status === 'answered'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {req.status}
+                  </span>
+                </div>
+                {req.reason && <p className="text-[11px] text-slate-600"><b>Reason:</b> {req.reason}</p>}
+                {req.deadline && (
+                  <p className="text-[11px] text-slate-500"><b>Response deadline:</b> {formatDateTime(req.deadline)}</p>
+                )}
+                {req.status === 'answered' ? (
+                  <div className="rounded bg-emerald-50 border border-emerald-200 p-2 text-emerald-900">
+                    <b>Your reply:</b> {req.citizenReply}
+                  </div>
+                ) : canSubmitEvidence ? (
+                  <div className="space-y-2 pt-1">
+                    <textarea
+                      rows={2}
+                      value={replyTexts[req._id] || ''}
+                      onChange={(e) => setReplyTexts((m) => ({ ...m, [req._id]: e.target.value }))}
+                      placeholder="Write your clarification reply…"
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        multiple
+                        onChange={(e) =>
+                          setReplyFiles((m) => ({ ...m, [req._id]: Array.from(e.target.files || []).slice(0, 3) }))
+                        }
+                        className="text-[11px] text-slate-600"
+                      />
+                      <Button
+                        size="sm"
+                        variant="teal"
+                        loading={sendingReplyId === req._id}
+                        onClick={() => submitClarificationReply(req._id)}
+                      >
+                        Send Reply
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ))}
           </div>
         )}
 

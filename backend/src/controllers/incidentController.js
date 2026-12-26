@@ -2,7 +2,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import { EmergencyFacility } from '../models/EmergencyFacility.js';
 import { Incident, INCIDENT_STATUSES } from '../models/Incident.js';
-import { analyzeIncidentWithAI } from '../services/groqService.js';
+import { analyzeIncidentWithAI, evaluateIncidentPriority } from '../services/groqService.js';
+import { isAdminRole } from '../middleware/auth.js';
 import { detectPotentialDuplicates } from '../services/duplicateService.js';
 import { detectSuspiciousSignals } from '../services/suspiciousService.js';
 import {
@@ -137,14 +138,21 @@ export const createIncident = async (req, res, next) => {
       isDemo: Boolean(isDemo),
     });
 
-    // Step 4: Save AI analysis & candidate duplicate links (never deleting reports)
+    // Step 4: Save AI analysis, priority recommendation, history & candidate duplicate links (never deleting reports)
     incident.aiAnalysis = {
       category: aiResult.category,
+      subcategory: aiResult.subcategory || '',
       severity: aiResult.severity,
       confidence: aiResult.confidence,
       summary: aiResult.summary,
       translatedSummary: aiResult.translatedSummary || '',
       detectedLanguage: aiResult.detectedLanguage || 'en',
+      urgencyIndicators: aiResult.urgencyIndicators || [],
+      locationEntities: aiResult.locationEntities || [],
+      peopleAffectedEstimate: aiResult.peopleAffectedEstimate || '',
+      potentialHazards: aiResult.potentialHazards || [],
+      recommendedDepartment: aiResult.recommendedDepartment || '',
+      suggestedPriority: aiResult.suggestedPriority || 'P3 - Standard',
       assistanceRequired: aiResult.assistanceRequired || [],
       keywords: aiResult.keywords || [],
       explanation: aiResult.explanation || '',
@@ -156,16 +164,53 @@ export const createIncident = async (req, res, next) => {
       requiresHumanVerification: true,
       provider: aiResult.provider,
       model: aiResult.model || '',
+      analysisVersion: aiResult.analysisVersion || '2.0',
+      fallbackReason: aiResult.fallbackReason || '',
       analyzedAt: aiResult.analyzedAt || new Date(),
       disclaimer:
         'AI-generated preliminary assessment. Not a verified emergency confirmation or dispatch notice.',
     };
+    incident.priorityRecommendation = evaluateIncidentPriority({ incident, aiResult });
     incident.language = aiResult.detectedLanguage || 'unknown';
     incident.severity = aiResult.severity || 'Medium';
     incident.aiConfidence = aiResult.confidence;
     incident.aiSummary = aiResult.summary;
     incident.relatedReports = duplicates;
     incident.suspiciousFlags = suspiciousFlags;
+    incident.aiAnalysisHistory.push({
+      kind: 'classification',
+      provider: aiResult.provider,
+      model: aiResult.model || '',
+      analysisVersion: aiResult.analysisVersion || '2.0',
+      suggestedCategory: aiResult.category || '',
+      suggestedSeverity: aiResult.severity || '',
+      suggestedPriority: aiResult.suggestedPriority || '',
+      confidence: aiResult.confidence ?? null,
+      summary: aiResult.summary || '',
+      payload: {
+        subcategory: aiResult.subcategory || '',
+        urgencyIndicators: aiResult.urgencyIndicators || [],
+        potentialHazards: aiResult.potentialHazards || [],
+        missingInfo: aiResult.missingInfo || [],
+        recommendedDepartment: aiResult.recommendedDepartment || '',
+        fallbackReason: aiResult.fallbackReason || '',
+      },
+      actorName: 'CivicShield AI',
+      actorRole: 'ai',
+      createdAt: aiResult.analyzedAt || new Date(),
+    });
+    if (duplicates.length) {
+      incident.aiAnalysisHistory.push({
+        kind: 'duplicate_check',
+        provider: duplicates.some((d) => d.detectionSource === 'groq') ? 'hybrid' : 'fallback_rules',
+        model: duplicates.some((d) => d.detectionSource === 'groq') ? incident.aiAnalysis.model : 'heuristic-v2',
+        analysisVersion: '2.0',
+        summary: `Flagged ${duplicates.length} candidate duplicate(s) for human review.`,
+        payload: { candidates: duplicates.map((d) => ({ reportId: d.reportId, score: d.similarityScore, distanceMeters: d.distanceMeters })) },
+        actorName: 'Duplicate Engine',
+        actorRole: 'system',
+      });
+    }
     incident.timeline.push({
       event: 'AI Triage Completed',
       detail: `Preliminary ${aiResult.severity} (${aiResult.provider === 'groq' ? `Groq ${aiResult.model}` : 'rule-based fallback'}). Requires human verification.`,
@@ -428,7 +473,10 @@ export const getIncidentById = async (req, res, next) => {
       .populate('reportedBy', 'name email role phone')
       .populate('verifiedBy', 'name email')
       .populate('assignedVolunteers', 'name email phone skills availability')
-      .populate('relatedReports.incidentId', 'reportId title category severity verificationStatus incidentStatus createdAt');
+      .populate(
+        'relatedReports.incidentId',
+        'reportId title description category severity verificationStatus incidentStatus address coordinates imageUrls videoUrls isDemo createdAt'
+      );
 
     if (!incident) {
       return res.status(404).json({
@@ -438,7 +486,7 @@ export const getIncidentById = async (req, res, next) => {
     }
 
     const isOwner = incident.reportedBy?._id?.toString() === req.user._id.toString();
-    const isAdmin = req.user.role === 'admin';
+    const isAdmin = isAdminRole(req.user.role);
     const isAssignedVolunteer =
       req.user.role === 'volunteer' &&
       incident.assignedVolunteers.some((v) => v._id.toString() === req.user._id.toString());
@@ -579,6 +627,71 @@ export const addAdditionalEvidence = async (req, res, next) => {
     res.status(201).json({
       success: true,
       message: 'Additional evidence attached to report.',
+      incident,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const replyToEvidenceRequest = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) {
+      return res.status(404).json({ success: false, message: 'Incident not found.' });
+    }
+    const isOwner = incident.reportedBy.toString() === req.user._id.toString();
+    const isAdmin = isAdminRole(req.user.role);
+    if (!isOwner && !isAdmin) {
+      return res.status(403).json({ success: false, message: 'Only the reporter or an admin can respond to this clarification request.' });
+    }
+
+    const evReq = incident.evidenceRequests.id(req.params.requestId);
+    if (!evReq) {
+      return res.status(404).json({ success: false, message: 'Clarification request not found.' });
+    }
+
+    const replyText = String(req.body.reply || '').trim().slice(0, 1500);
+    const files = (req.files || []).filter((f) => f.mimetype.startsWith('image/'));
+    const attachmentUrls = files.map((f) => `/uploads/${f.filename}`);
+
+    if (!replyText && !attachmentUrls.length) {
+      return res.status(400).json({ success: false, message: 'Provide a reply message or attach a photo.' });
+    }
+
+    evReq.citizenReply = replyText;
+    evReq.repliedAt = new Date();
+    evReq.status = 'answered';
+    if (attachmentUrls.length) {
+      evReq.attachmentUrls.push(...attachmentUrls);
+      incident.imageUrls.push(...attachmentUrls);
+    }
+
+    incident.timeline.push({
+      event: 'Clarification Provided by Citizen',
+      detail: replyText || `${attachmentUrls.length} photo(s) submitted in response to admin request.`,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    await notifyAllAdmins({
+      title: `Clarification Received: ${incident.reportId}`,
+      message: `${req.user.name} answered the clarification request for "${incident.title}".`,
+      type: 'status_updated',
+      relatedIncidentId: incident._id,
+      relatedReportId: incident.reportId,
+      isDemo: incident.isDemo,
+    });
+
+    emitToAdmins('incident:updated', {
+      incidentId: incident._id,
+      reportId: incident.reportId,
+    });
+
+    res.json({
+      success: true,
+      message: 'Clarification submitted and administrators notified.',
       incident,
     });
   } catch (err) {

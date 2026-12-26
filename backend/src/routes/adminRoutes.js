@@ -24,6 +24,11 @@ import {
   getRelationshipGraph,
   exportAuditLogsCsv,
   reanalyzeIncidentWithAI,
+  checkIncidentDuplicates,
+  reviewDuplicateCandidate,
+  analyzeIncidentEvidence,
+  generateIncidentClarifications,
+  approveIncidentPriority,
   reassignAssignment,
   updateVolunteerAvailability,
   getResponseAnalytics,
@@ -44,6 +49,8 @@ import {
   reassignAssignmentSchema,
   updateAvailabilitySchema,
   updateUserStatusSchema,
+  duplicateReviewSchema,
+  approvePrioritySchema,
 } from '../validators/schemas.js';
 
 const router = Router();
@@ -61,6 +68,11 @@ router.post('/incidents/:id/acknowledge', acknowledgeIncident);
 router.post('/incidents/:id/request-evidence', requestAdditionalEvidence);
 router.patch('/incidents/:id/department', assignDepartment);
 router.post('/incidents/:id/reanalyze', reanalyzeIncidentWithAI);
+router.post('/incidents/:id/duplicates/check', checkIncidentDuplicates);
+router.post('/incidents/:id/duplicates/review', validate(duplicateReviewSchema), reviewDuplicateCandidate);
+router.post('/incidents/:id/evidence/analyze', analyzeIncidentEvidence);
+router.post('/incidents/:id/clarification-questions', generateIncidentClarifications);
+router.patch('/incidents/:id/priority', validate(approvePrioritySchema), approveIncidentPriority);
 router.post('/incidents/:id/response-plan', generateIncidentResponsePlan);
 router.patch('/volunteers/:id/availability', validate(updateAvailabilitySchema), updateVolunteerAvailability);
 router.patch('/assignments/:id/reassign', validate(reassignAssignmentSchema), reassignAssignment);

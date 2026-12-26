@@ -5,7 +5,14 @@ import { AuditLog } from '../models/AuditLog.js';
 import { Notification } from '../models/Notification.js';
 import { createAndEmitNotification, emitToAdmins, emitToRoom } from '../services/notificationService.js';
 import { recordAuditLog } from '../services/auditService.js';
-import { analyzeIncidentWithAI, generateResponsePlanWithAI } from '../services/groqService.js';
+import {
+  analyzeIncidentWithAI,
+  generateResponsePlanWithAI,
+  evaluateIncidentPriority,
+  analyzeImageEvidenceWithAI,
+  generateClarificationQuestionsWithAI,
+} from '../services/groqService.js';
+import { detectPotentialDuplicates } from '../services/duplicateService.js';
 
 export const getDashboardOverview = async (req, res, next) => {
   try {
@@ -669,16 +676,29 @@ export const acknowledgeIncident = async (req, res, next) => {
 
 export const requestAdditionalEvidence = async (req, res, next) => {
   try {
-    const message = String(req.body?.message || '').trim();
+    const message = String(req.body?.message || req.body?.question || '').trim();
+    const reason = String(req.body?.reason || '').trim().slice(0, 300);
+    const deadlineRaw = req.body?.deadline ? new Date(req.body.deadline) : null;
+    const deadline = deadlineRaw && !Number.isNaN(deadlineRaw.getTime()) ? deadlineRaw : null;
+
     if (!message || message.length < 5) {
       return res.status(400).json({ success: false, message: 'Describe what additional evidence is needed.' });
     }
     const incident = await Incident.findById(req.params.id);
     if (!incident) return res.status(404).json({ success: false, message: 'Incident not found.' });
 
+    incident.evidenceRequests.push({
+      question: message,
+      reason,
+      deadline,
+      status: 'pending',
+      requestedBy: req.user._id,
+      requestedByName: req.user.name,
+      requestedAt: new Date(),
+    });
     incident.timeline.push({
       event: 'Additional Evidence Requested',
-      detail: message,
+      detail: `${message}${reason ? ` (Reason: ${reason})` : ''}`,
       actorName: req.user.name,
       actorRole: req.user.role,
     });
@@ -694,7 +714,7 @@ export const requestAdditionalEvidence = async (req, res, next) => {
       action: 'EVIDENCE_REQUESTED',
       incidentId: incident._id,
       reportId: incident.reportId,
-      details: { message },
+      details: { message, reason, deadline },
       isDemo: incident.isDemo,
     });
 
@@ -1220,15 +1240,26 @@ export const reanalyzeIncidentWithAI = async (req, res, next) => {
       description: incident.description,
       categoryHint: incident.category,
       address: incident.address,
+      skipCache: true,
     });
+
+    const previousCategory = incident.aiAnalysis?.category || '';
+    const previousSeverity = incident.aiAnalysis?.severity || '';
 
     incident.aiAnalysis = {
       category: aiResult.category,
+      subcategory: aiResult.subcategory || '',
       severity: aiResult.severity,
       confidence: aiResult.confidence,
       summary: aiResult.summary,
       translatedSummary: aiResult.translatedSummary || '',
       detectedLanguage: aiResult.detectedLanguage || 'en',
+      urgencyIndicators: aiResult.urgencyIndicators || [],
+      locationEntities: aiResult.locationEntities || [],
+      peopleAffectedEstimate: aiResult.peopleAffectedEstimate || '',
+      potentialHazards: aiResult.potentialHazards || [],
+      recommendedDepartment: aiResult.recommendedDepartment || '',
+      suggestedPriority: aiResult.suggestedPriority || 'P3 - Standard',
       assistanceRequired: aiResult.assistanceRequired || [],
       keywords: aiResult.keywords || [],
       explanation: aiResult.explanation || '',
@@ -1240,12 +1271,38 @@ export const reanalyzeIncidentWithAI = async (req, res, next) => {
       requiresHumanVerification: true,
       provider: aiResult.provider,
       model: aiResult.model || '',
+      analysisVersion: aiResult.analysisVersion || '2.0',
+      fallbackReason: aiResult.fallbackReason || '',
       analyzedAt: aiResult.analyzedAt || new Date(),
       disclaimer:
         'AI-generated preliminary assessment. Not a verified emergency confirmation or dispatch notice.',
     };
+    incident.priorityRecommendation = evaluateIncidentPriority({ incident, aiResult });
     incident.aiConfidence = aiResult.confidence;
     incident.aiSummary = aiResult.summary;
+    incident.aiAnalysisHistory.push({
+      kind: 'reanalysis',
+      provider: aiResult.provider,
+      model: aiResult.model || '',
+      analysisVersion: aiResult.analysisVersion || '2.0',
+      suggestedCategory: aiResult.category || '',
+      suggestedSeverity: aiResult.severity || '',
+      suggestedPriority: aiResult.suggestedPriority || '',
+      confidence: aiResult.confidence ?? null,
+      summary: aiResult.summary || '',
+      payload: {
+        previousCategory,
+        previousSeverity,
+        subcategory: aiResult.subcategory || '',
+        urgencyIndicators: aiResult.urgencyIndicators || [],
+        potentialHazards: aiResult.potentialHazards || [],
+        missingInfo: aiResult.missingInfo || [],
+        fallbackReason: aiResult.fallbackReason || '',
+      },
+      actorName: req.user.name,
+      actorRole: req.user.role,
+      createdAt: aiResult.analyzedAt || new Date(),
+    });
     incident.timeline.push({
       event: 'AI Analysis Refreshed',
       detail: `Re-analyzed via ${aiResult.provider === 'groq' ? `Groq (${aiResult.model})` : 'rule-based fallback'}. Verification status unchanged.`,
@@ -1259,13 +1316,20 @@ export const reanalyzeIncidentWithAI = async (req, res, next) => {
       action: 'AI_REANALYZED',
       incidentId: incident._id,
       reportId: incident.reportId,
-      details: { provider: aiResult.provider, model: aiResult.model, suggestedSeverity: aiResult.severity },
+      details: {
+        provider: aiResult.provider,
+        model: aiResult.model,
+        previousCategory,
+        suggestedCategory: aiResult.category,
+        previousSeverity,
+        suggestedSeverity: aiResult.severity,
+      },
       isDemo: incident.isDemo,
     });
 
     res.json({
       success: true,
-      message: 'Fresh AI analysis stored (verification status untouched).',
+      message: 'Fresh AI analysis stored (prior history preserved; verification status untouched).',
       incident,
     });
   } catch (err) {
@@ -1515,15 +1579,291 @@ export const generateIncidentResponsePlan = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Incident not found.' });
     }
     const plan = await generateResponsePlanWithAI(incident);
+    incident.latestResponsePlan = plan;
+    incident.aiAnalysisHistory.push({
+      kind: 'response_plan',
+      provider: plan.provider,
+      model: plan.model || '',
+      analysisVersion: '2.0',
+      summary: `Generated response plan targeting ${plan.recommendedDepartment || 'Disaster Management Desk'}.`,
+      payload: { recommendedDepartment: plan.recommendedDepartment, checklistCount: (plan.checklist || []).length },
+      actorName: req.user.name,
+      actorRole: req.user.role,
+      createdAt: plan.generatedAt || new Date(),
+    });
+    await incident.save();
+
     await recordAuditLog({
       admin: req.user,
       action: 'RESPONSE_PLAN_GENERATED',
       incidentId: incident._id,
       reportId: incident.reportId,
-      details: { provider: plan.provider, model: plan.model },
+      details: { provider: plan.provider, model: plan.model, recommendedDepartment: plan.recommendedDepartment },
       isDemo: incident.isDemo,
     });
-    res.json({ success: true, plan });
+    res.json({ success: true, plan, incident });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const checkIncidentDuplicates = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) return res.status(404).json({ success: false, message: 'Incident not found.' });
+
+    const coords =
+      incident.coordinates?.coordinates?.length === 2
+        ? incident.coordinates.coordinates
+        : null;
+
+    const freshMatches = await detectPotentialDuplicates({
+      excludeId: incident._id,
+      title: incident.title,
+      description: incident.description,
+      category: incident.category,
+      coordinates: coords,
+      address: incident.address,
+      referenceTime: incident.createdAt,
+      isDemo: incident.isDemo,
+    });
+
+    // Preserve prior human review decisions on any already-reviewed candidate
+    const existingByReportId = new Map(
+      (incident.relatedReports || []).map((r) => [r.reportId, r.toObject ? r.toObject() : r])
+    );
+
+    const merged = freshMatches.map((m) => {
+      const prev = existingByReportId.get(m.reportId);
+      if (prev && prev.reviewStatus && prev.reviewStatus !== 'pending_review') {
+        return {
+          ...m,
+          reviewStatus: prev.reviewStatus,
+          reviewReason: prev.reviewReason || '',
+          reviewedBy: prev.reviewedBy || null,
+          reviewedAt: prev.reviewedAt || null,
+        };
+      }
+      return m;
+    });
+
+    for (const [repId, prev] of existingByReportId.entries()) {
+      if (!merged.some((m) => m.reportId === repId) && prev.reviewStatus !== 'pending_review') {
+        merged.push(prev);
+      }
+    }
+
+    incident.relatedReports = merged;
+    incident.aiAnalysisHistory.push({
+      kind: 'duplicate_check',
+      provider: freshMatches.some((d) => d.detectionSource === 'groq') ? 'hybrid' : 'fallback_rules',
+      model: freshMatches.some((d) => d.detectionSource === 'groq') ? 'groq-hybrid-v2' : 'heuristic-v2',
+      analysisVersion: '2.0',
+      summary: `Duplicate scan found ${freshMatches.length} candidate(s) (prior human decisions preserved).`,
+      payload: { candidateCount: freshMatches.length, candidateIds: freshMatches.map((d) => d.reportId) },
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'DUPLICATE_CHECKED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { candidateCount: freshMatches.length, candidateIds: freshMatches.map((d) => d.reportId) },
+      isDemo: incident.isDemo,
+    });
+
+    const populated = await Incident.findById(incident._id).populate(
+      'relatedReports.incidentId',
+      'reportId title description category severity verificationStatus incidentStatus address coordinates imageUrls videoUrls isDemo createdAt'
+    );
+
+    res.json({
+      success: true,
+      matches: populated.relatedReports,
+      incident: populated,
+      note: 'Potential duplicates require human review and are never auto-merged or deleted.',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const reviewDuplicateCandidate = async (req, res, next) => {
+  try {
+    const { candidateReportId, decision, reason } = req.body;
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) return res.status(404).json({ success: false, message: 'Incident not found.' });
+
+    const entry = (incident.relatedReports || []).find((r) => r.reportId === candidateReportId);
+    if (!entry) {
+      return res.status(404).json({ success: false, message: 'Candidate duplicate link not found on this incident.' });
+    }
+
+    entry.reviewStatus = decision;
+    entry.reviewReason = reason;
+    entry.reviewedBy = req.user._id;
+    entry.reviewedAt = new Date();
+
+    incident.timeline.push({
+      event: decision === 'confirmed_duplicate' ? 'Duplicate Confirmed by Admin' : 'Marked as Separate Incident',
+      detail: `${candidateReportId}: ${reason}`,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    incident.aiAnalysisHistory.push({
+      kind: 'duplicate_check',
+      provider: 'none',
+      model: 'human-review',
+      summary: `Admin marked ${candidateReportId} as ${decision === 'confirmed_duplicate' ? 'confirmed duplicate' : 'separate incident'}.`,
+      payload: { candidateReportId, decision, reason },
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'DUPLICATE_REVIEWED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { candidateReportId, decision, reason },
+      isDemo: incident.isDemo,
+    });
+
+    const populated = await Incident.findById(incident._id).populate(
+      'relatedReports.incidentId',
+      'reportId title description category severity verificationStatus incidentStatus address coordinates imageUrls videoUrls isDemo createdAt'
+    );
+
+    res.json({
+      success: true,
+      message:
+        decision === 'confirmed_duplicate'
+          ? `${candidateReportId} confirmed as duplicate (original record preserved).`
+          : `${candidateReportId} marked as separate incident.`,
+      incident: populated,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const analyzeIncidentEvidence = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) return res.status(404).json({ success: false, message: 'Incident not found.' });
+
+    const evidenceAnalysis = await analyzeImageEvidenceWithAI({ incident });
+    incident.evidenceAnalysis = evidenceAnalysis;
+    incident.aiAnalysisHistory.push({
+      kind: 'evidence_analysis',
+      provider: evidenceAnalysis.provider,
+      model: evidenceAnalysis.model || '',
+      analysisVersion: '2.0',
+      summary: evidenceAnalysis.supported
+        ? 'Evidence vision analysis hook executed.'
+        : 'Metadata-only evidence check (no vision model configured on active Groq account).',
+      payload: {
+        supported: evidenceAnalysis.supported,
+        status: evidenceAnalysis.status,
+        metadataSummary: evidenceAnalysis.metadataSummary,
+      },
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'EVIDENCE_ANALYZED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { supported: evidenceAnalysis.supported, status: evidenceAnalysis.status },
+      isDemo: incident.isDemo,
+    });
+
+    res.json({ success: true, evidenceAnalysis, incident });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const generateIncidentClarifications = async (req, res, next) => {
+  try {
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) return res.status(404).json({ success: false, message: 'Incident not found.' });
+
+    const clarifications = await generateClarificationQuestionsWithAI({ incident });
+    incident.aiAnalysisHistory.push({
+      kind: 'clarification_questions',
+      provider: clarifications.provider,
+      model: clarifications.model || '',
+      analysisVersion: '2.0',
+      summary: `Generated ${clarifications.questions.length} clarification question(s).`,
+      payload: clarifications,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'CLARIFICATION_QUESTIONS_GENERATED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { provider: clarifications.provider, count: clarifications.questions.length },
+      isDemo: incident.isDemo,
+    });
+
+    res.json({ success: true, clarifications, incident });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const approveIncidentPriority = async (req, res, next) => {
+  try {
+    const { priority, note } = req.body;
+    const incident = await Incident.findById(req.params.id);
+    if (!incident) return res.status(404).json({ success: false, message: 'Incident not found.' });
+
+    const previous = incident.approvedPriority || null;
+    incident.approvedPriority = priority;
+    incident.priorityRecommendation = {
+      ...(evaluateIncidentPriority({ incident })),
+      adminApprovedPriority: priority,
+    };
+    incident.timeline.push({
+      event: `Priority Approved: ${priority}`,
+      detail: note || `Administrator set approved priority (previous: ${previous || 'unset'}).`,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    incident.aiAnalysisHistory.push({
+      kind: 'priority_evaluation',
+      provider: 'none',
+      model: 'human-decision',
+      suggestedPriority: incident.priorityRecommendation.suggestedPriority,
+      summary: `Admin approved priority ${priority} (AI suggested ${incident.priorityRecommendation.suggestedPriority}).`,
+      payload: { previous, approved: priority, note },
+      actorName: req.user.name,
+      actorRole: req.user.role,
+    });
+    await incident.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'PRIORITY_APPROVED',
+      incidentId: incident._id,
+      reportId: incident.reportId,
+      details: { from: previous, to: priority, note },
+      isDemo: incident.isDemo,
+    });
+
+    res.json({ success: true, message: `Approved priority set to ${priority}.`, incident });
   } catch (err) {
     next(err);
   }

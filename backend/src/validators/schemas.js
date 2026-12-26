@@ -185,6 +185,17 @@ export const updateUserStatusSchema = z.object({
   isActive: z.boolean(),
 });
 
+export const duplicateReviewSchema = z.object({
+  candidateReportId: z.string().trim().min(2, 'Candidate report ID is required').max(64),
+  decision: z.enum(['confirmed_duplicate', 'not_duplicate']),
+  reason: z.string().trim().min(3, 'A decision reason is required').max(500),
+});
+
+export const approvePrioritySchema = z.object({
+  priority: z.enum(['P1 - Immediate', 'P2 - Urgent', 'P3 - Standard', 'P4 - Routine']),
+  note: z.string().trim().max(400).optional().default(''),
+});
+
 export const listFilterStatuses = {
   INCIDENT_CATEGORIES,
   SEVERITY_LEVELS,

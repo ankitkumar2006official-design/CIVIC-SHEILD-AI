@@ -35,14 +35,79 @@ const relatedReportSchema = new mongoose.Schema(
     reportId: { type: String, required: true },
     similarityScore: { type: Number, min: 0, max: 1, required: true },
     distanceMeters: { type: Number, default: null },
+    timeDiffMinutes: { type: Number, default: null },
+    matchingCharacteristics: { type: [String], default: [] },
     reason: { type: String, default: '' },
     detectionSource: {
       type: String,
       enum: ['groq', 'heuristic'],
       default: 'heuristic',
     },
+    reviewStatus: {
+      type: String,
+      enum: ['pending_review', 'confirmed_duplicate', 'not_duplicate'],
+      default: 'pending_review',
+    },
+    reviewReason: { type: String, default: '' },
+    reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    reviewedAt: { type: Date, default: null },
   },
   { _id: false }
+);
+
+const aiHistoryEntrySchema = new mongoose.Schema(
+  {
+    kind: {
+      type: String,
+      enum: [
+        'classification',
+        'reanalysis',
+        'duplicate_check',
+        'evidence_analysis',
+        'clarification_questions',
+        'priority_evaluation',
+        'response_plan',
+      ],
+      required: true,
+    },
+    provider: {
+      type: String,
+      enum: ['groq', 'fallback_rules', 'hybrid', 'none', 'unavailable'],
+      default: 'unavailable',
+    },
+    model: { type: String, default: '' },
+    analysisVersion: { type: String, default: '2.0' },
+    suggestedCategory: { type: String, default: '' },
+    suggestedSeverity: { type: String, default: '' },
+    suggestedPriority: { type: String, default: '' },
+    confidence: { type: Number, min: 0, max: 1, default: null },
+    summary: { type: String, default: '' },
+    payload: { type: mongoose.Schema.Types.Mixed, default: {} },
+    actorName: { type: String, default: 'System' },
+    actorRole: { type: String, default: 'system' },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: true }
+);
+
+const evidenceRequestSchema = new mongoose.Schema(
+  {
+    question: { type: String, required: true, maxlength: 500 },
+    reason: { type: String, default: '', maxlength: 300 },
+    deadline: { type: Date, default: null },
+    status: {
+      type: String,
+      enum: ['pending', 'answered', 'closed'],
+      default: 'pending',
+    },
+    requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    requestedByName: { type: String, default: 'Administrator' },
+    requestedAt: { type: Date, default: Date.now },
+    citizenReply: { type: String, default: '', maxlength: 1500 },
+    repliedAt: { type: Date, default: null },
+    attachmentUrls: { type: [String], default: [] },
+  },
+  { _id: true }
 );
 
 const incidentSchema = new mongoose.Schema(
@@ -190,11 +255,22 @@ const incidentSchema = new mongoose.Schema(
     // Distinct AI-generated assessment block (never conflated with verified facts)
     aiAnalysis: {
       category: { type: String, enum: INCIDENT_CATEGORIES, default: null },
+      subcategory: { type: String, default: '' },
       severity: { type: String, enum: SEVERITY_LEVELS, default: null },
       confidence: { type: Number, min: 0, max: 1, default: null },
       summary: { type: String, default: '' },
       translatedSummary: { type: String, default: '' },
       detectedLanguage: { type: String, default: 'en' },
+      urgencyIndicators: { type: [String], default: [] },
+      locationEntities: { type: [String], default: [] },
+      peopleAffectedEstimate: { type: String, default: '' },
+      potentialHazards: { type: [String], default: [] },
+      recommendedDepartment: { type: String, default: '' },
+      suggestedPriority: {
+        type: String,
+        enum: ['P1 - Immediate', 'P2 - Urgent', 'P3 - Standard', 'P4 - Routine'],
+        default: 'P3 - Standard',
+      },
       assistanceRequired: { type: [String], default: [] },
       keywords: { type: [String], default: [] },
       explanation: { type: String, default: '' },
@@ -214,12 +290,47 @@ const incidentSchema = new mongoose.Schema(
         default: 'unavailable',
       },
       model: { type: String, default: '' },
+      analysisVersion: { type: String, default: '2.0' },
+      fallbackReason: { type: String, default: '' },
       analyzedAt: { type: Date, default: null },
       disclaimer: {
         type: String,
         default:
           'AI-generated preliminary assessment. Not a verified emergency confirmation or dispatch notice.',
       },
+    },
+    priorityRecommendation: {
+      suggestedPriority: { type: String, default: 'P3 - Standard' },
+      citizenReportedCategory: { type: String, default: '' },
+      adminApprovedPriority: { type: String, default: null },
+      safetyFloorApplied: { type: Boolean, default: false },
+      reasons: { type: [String], default: [] },
+      supportingFacts: { type: [String], default: [] },
+      missingInformation: { type: [String], default: [] },
+      uncertainty: { type: String, default: '' },
+      recommendedNextAction: { type: String, default: '' },
+      evaluatedAt: { type: Date, default: null },
+    },
+    approvedPriority: {
+      type: String,
+      enum: ['P1 - Immediate', 'P2 - Urgent', 'P3 - Standard', 'P4 - Routine', null],
+      default: null,
+    },
+    evidenceAnalysis: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    latestResponsePlan: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    aiAnalysisHistory: {
+      type: [aiHistoryEntrySchema],
+      default: [],
+    },
+    evidenceRequests: {
+      type: [evidenceRequestSchema],
+      default: [],
     },
     aiConfidence: {
       type: Number,

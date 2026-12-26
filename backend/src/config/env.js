@@ -25,6 +25,7 @@ export const env = {
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
   GROQ_API_KEY: process.env.GROQ_API_KEY || '',
   GROQ_MODEL: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+  GROQ_VISION_MODEL: process.env.GROQ_VISION_MODEL || '',
   CLIENT_URLS: parseOrigins(process.env.CLIENT_URL),
   ALLOW_DEMO_RESET: process.env.ALLOW_DEMO_RESET !== 'false',
 };

@@ -6,6 +6,7 @@ import { Card, Skeleton, EmptyState } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { SeverityBadge, VerificationBadge, StatusBadge, DemoTag } from '../../components/ui/Badge';
 import { IncidentDetailModal } from '../../components/IncidentDetailModal';
+import { AiInvestigationPanel } from '../../components/AiInvestigationPanel';
 import { useDemo } from '../../context/DemoContext';
 import { useToast } from '../../context/ToastContext';
 import { api, getErrorMessage } from '../../lib/api';
@@ -433,9 +434,23 @@ export const AdminIncidentsPage = () => {
       <IncidentDetailModal
         incident={selected}
         onClose={() => setSelected(null)}
+        onRefresh={(updated) => {
+          if (updated) setSelected(updated);
+          load();
+        }}
         footer={
           selected && (
             <div className="space-y-4">
+              <AiInvestigationPanel
+                key={selected._id}
+                incident={selected}
+                onIncidentUpdated={(updated) => {
+                  setSelected(updated);
+                  load();
+                }}
+                onMergeDuplicate={handleMerge}
+              />
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">

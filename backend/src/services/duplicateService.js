@@ -58,9 +58,11 @@ export const detectPotentialDuplicates = async ({
   category,
   coordinates = null, // [lng, lat]
   address = '',
+  referenceTime = null,
   isDemo = false,
 }) => {
-  const since = new Date(Date.now() - TIME_WINDOW_HOURS * 60 * 60 * 1000);
+  const refMs = referenceTime ? new Date(referenceTime).getTime() : Date.now();
+  const since = new Date(refMs - TIME_WINDOW_HOURS * 60 * 60 * 1000);
   const baseFilter = {
     createdAt: { $gte: since },
     verificationStatus: { $ne: 'Rejected' },
@@ -176,22 +178,34 @@ export const detectPotentialDuplicates = async ({
       ? Number(Math.max(aiMatch.similarityScore, heuristicScore).toFixed(2))
       : heuristicScore;
 
+    const timeDiffMinutes = doc.createdAt
+      ? Math.round(Math.abs(refMs - new Date(doc.createdAt).getTime()) / 60000)
+      : null;
+
     if (finalScore >= 0.45) {
-      const reasons = [];
-      if (sameCategory) reasons.push(`Same category (${category})`);
+      const matchingCharacteristics = [];
+      if (sameCategory) matchingCharacteristics.push(`Same category (${category})`);
       if (distanceMeters !== null && distanceMeters <= MAX_DISTANCE_METERS) {
-        reasons.push(`${distanceMeters}m away`);
+        matchingCharacteristics.push(`${distanceMeters}m proximity`);
       }
-      if (textSim >= 0.2) reasons.push('Similar description keywords');
-      if (addressSim >= 0.3) reasons.push('Matching location text');
+      if (timeDiffMinutes !== null && timeDiffMinutes <= 360) {
+        matchingCharacteristics.push(`Reported within ${timeDiffMinutes < 60 ? `${timeDiffMinutes}m` : `${Math.round(timeDiffMinutes / 60)}h`}`);
+      }
+      if (textSim >= 0.2) matchingCharacteristics.push('Shared description keywords');
+      if (addressSim >= 0.3) matchingCharacteristics.push('Matching location text');
+      if (aiMatch) matchingCharacteristics.push('Semantic AI match');
 
       results.push({
         incidentId: doc._id,
         reportId: doc.reportId,
         similarityScore: finalScore,
         distanceMeters,
-        reason: aiMatch?.reason || reasons.join(' • ') || 'Potential related incident',
+        timeDiffMinutes,
+        matchingCharacteristics,
+        reason: aiMatch?.reason || matchingCharacteristics.join(' • ') || 'Potential related incident',
         detectionSource: aiMatch ? 'groq' : 'heuristic',
+        reviewStatus: 'pending_review',
+        reviewReason: '',
       });
     }
   }
