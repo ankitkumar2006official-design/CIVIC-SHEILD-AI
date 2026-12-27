@@ -21,12 +21,14 @@
    - `MONGODB_URI=<atlas connection string>`
    - `JWT_SECRET=<generated strong secret>`
    - `GROQ_API_KEY=<your groq api key>`
-   - `GROQ_MODEL=llama-3.3-70b-versatile`
-   - `CLIENT_URL=https://<your-vercel-domain>.vercel.app`
+   - `GROQ_MODEL=openai/gpt-oss-120b`
+   - `CLIENT_URL=https://civic-sheild-ai.vercel.app`
    - `ALLOW_DEMO_RESET=true` (set `false` outside hackathon demos)
 4. *Note on Render file uploads:* Ephemeral local disks reset on redeploy. For long-term production photo retention, attach a persistent disk or switch Multer storage to S3/Cloudinary.
 
 ## 3. Frontend Deployment (Vercel)
+Live frontend URL: [https://civic-sheild-ai.vercel.app/](https://civic-sheild-ai.vercel.app/)
+
 1. Import the repository in Vercel.
 2. Set **Root Directory** to `frontend`.
 3. Build settings are auto-detected (`npm run build`, output `dist`). `frontend/vercel.json` handles React Router SPA rewrites.

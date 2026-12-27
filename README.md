@@ -1,6 +1,8 @@
 # CivicShield AI
 ### Intelligence for Safer Communities
 
+**Live Application (Frontend):** [https://civic-sheild-ai.vercel.app/](https://civic-sheild-ai.vercel.app/)
+
 CivicShield AI is an end-to-end, AI-powered hyperlocal emergency intelligence and response coordination platform developed for the **ATOM AI Hackathon Build Sprint**. It connects **citizens**, **community volunteers**, and **command administrators** with structured AI triage, bilingual (English & Hindi) duplicate detection, interactive geospatial mapping, and real-time notifications.
 
 > **Important Safety Notice:** CivicShield AI clearly distinguishes AI-generated preliminary assessments from administrator-verified emergency information. It never claims emergency services have been dispatched automatically. Absence of reported incidents on the map does **not** guarantee a route or area is safe.
@@ -68,7 +70,7 @@ NODE_ENV=development
 MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/civicshield?retryWrites=true&w=majority
 JWT_SECRET=<strong-random-string-at-least-32-chars>
 GROQ_API_KEY=<your-groq-api-key-optional>
-GROQ_MODEL=llama-3.3-70b-versatile
+GROQ_MODEL=openai/gpt-oss-120b
 CLIENT_URL=http://localhost:5173
 ALLOW_DEMO_RESET=true
 ```
