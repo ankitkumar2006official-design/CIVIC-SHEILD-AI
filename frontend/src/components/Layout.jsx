@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { NotificationBell } from './NotificationBell';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, portalFromRole } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { useDemo } from '../context/DemoContext';
 import { useTheme } from '../context/ThemeContext';
@@ -85,7 +85,7 @@ const NAV_BY_ROLE = {
 };
 
 export const Layout = ({ title, subtitle, actions, children }) => {
-  const { user, logout } = useAuth();
+  const { user, activeRole, availablePortals, switchRole, logout } = useAuth();
   const { connected } = useSocket();
   const { includeDemo, setIncludeDemo } = useDemo();
   const { isDark, toggleTheme } = useTheme();
@@ -94,15 +94,26 @@ export const Layout = ({ title, subtitle, actions, children }) => {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [switchingPortal, setSwitchingPortal] = useState(false);
 
-  const roleKey = ['admin', 'super_admin', 'department_admin', 'verifier'].includes(user?.role)
-    ? 'admin'
-    : ['volunteer', 'responder'].includes(user?.role)
-    ? 'volunteer'
-    : 'citizen';
+  const roleKey = portalFromRole(activeRole || user?.role);
 
   const navItems = NAV_BY_ROLE[roleKey] || NAV_BY_ROLE.citizen;
   const crumbs = location.pathname.split('/').filter(Boolean);
+
+  const handlePortalSwitch = async (nextPortal) => {
+    if (nextPortal === roleKey || switchingPortal) return;
+    setSwitchingPortal(true);
+    try {
+      await switchRole(nextPortal);
+      setSidebarOpen(false);
+      navigate(nextPortal === 'admin' ? '/admin' : nextPortal === 'volunteer' ? '/volunteer' : '/citizen');
+    } catch {
+      // Keep current portal on server rejection
+    } finally {
+      setSwitchingPortal(false);
+    }
+  };
 
   const handleLogout = () => {
     logout();
@@ -131,14 +142,33 @@ export const Layout = ({ title, subtitle, actions, children }) => {
       </div>
 
       {(!collapsed || isMobile) && (
-        <div className="px-3 pt-4 pb-2">
-          <span className="px-2.5 text-[10px] font-semibold uppercase tracking-widest text-navy-300">
+        <div className="px-3 pt-4 pb-2 space-y-2">
+          <span className="px-2.5 text-[10px] font-semibold uppercase tracking-widest text-slate-400">
             {roleKey === 'admin'
               ? 'Command Portal'
               : roleKey === 'volunteer'
               ? 'Responder Portal'
               : 'Citizen Portal'}
           </span>
+          {availablePortals.length > 1 && (
+            <div className="flex flex-wrap gap-1 px-1" role="group" aria-label="Switch portal">
+              {availablePortals.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  disabled={switchingPortal}
+                  onClick={() => handlePortalSwitch(p)}
+                  className={`flex-1 min-w-[60px] rounded-lg px-2 py-1 text-[10px] font-bold uppercase tracking-wide border transition-colors ${
+                    roleKey === p
+                      ? 'bg-[#22D3C5] text-[#071426] border-[#22D3C5]'
+                      : 'bg-white/5 text-slate-300 border-white/15 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {p === 'admin' ? 'Admin' : p === 'volunteer' ? 'Vol.' : 'Citizen'}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

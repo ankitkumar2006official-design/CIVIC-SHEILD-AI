@@ -25,7 +25,7 @@ export const initSocket = (httpServer) => {
       }
 
       const decoded = jwt.verify(token, env.JWT_SECRET);
-      const user = await User.findById(decoded.sub).select('_id name role isActive');
+      const user = await User.findById(decoded.sub).select('_id name role roles isActive');
       if (!user || !user.isActive) {
         return next(new Error('Authorised user not found.'));
       }
@@ -39,12 +39,20 @@ export const initSocket = (httpServer) => {
 
   io.on('connection', (socket) => {
     const userId = socket.user._id.toString();
+    const roles =
+      typeof socket.user.getNormalizedRoles === 'function'
+        ? socket.user.getNormalizedRoles()
+        : [socket.user.role];
+
     socket.join(`user:${userId}`);
-    socket.join(`role:${socket.user.role}`);
+    for (const r of roles) {
+      socket.join(`role:${r}`);
+    }
 
     socket.emit('connected', {
       userId,
       role: socket.user.role,
+      roles,
       timestamp: new Date().toISOString(),
     });
 

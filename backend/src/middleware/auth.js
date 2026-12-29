@@ -1,15 +1,42 @@
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
-import { User } from '../models/User.js';
+import { User, normalizeRoles } from '../models/User.js';
 
-export const signToken = (user) => {
+export const ADMIN_ROLES = new Set(['admin', 'super_admin', 'department_admin']);
+export const VERIFIER_ROLES = new Set(['admin', 'super_admin', 'department_admin', 'verifier']);
+export const RESPONDER_ROLES = new Set(['volunteer', 'responder']);
+
+export const isAdminRole = (role) => ADMIN_ROLES.has(role);
+
+export const getUserRoles = (user) =>
+  typeof user?.getNormalizedRoles === 'function'
+    ? user.getNormalizedRoles()
+    : normalizeRoles(user?.roles, user?.role || 'citizen');
+
+export const userHasAnyRole = (user, targets = []) => {
+  const userRoles = getUserRoles(user);
+  return userRoles.some(
+    (r) =>
+      targets.includes(r) ||
+      (targets.includes('admin') && ADMIN_ROLES.has(r)) ||
+      (targets.includes('volunteer') && RESPONDER_ROLES.has(r))
+  );
+};
+
+export const signToken = (user, activeRole = null) => {
   if (!env.JWT_SECRET) {
     throw new Error('JWT_SECRET is not configured on the server.');
   }
+  const roles = getUserRoles(user);
+  const resolvedActive =
+    activeRole && roles.includes(activeRole) ? activeRole : user.role || roles[0];
+
   return jwt.sign(
     {
       sub: user._id.toString(),
-      role: user.role,
+      role: resolvedActive,
+      activeRole: resolvedActive,
+      roles,
     },
     env.JWT_SECRET,
     { expiresIn: env.JWT_EXPIRES_IN }
@@ -43,7 +70,14 @@ export const protect = async (req, res, next) => {
       });
     }
 
+    // Always re-read authoritative roles from DB so revoked roles take effect immediately
+    const roles = getUserRoles(user);
+    const claimActive = decoded.activeRole || decoded.role;
+    const activeRole = claimActive && roles.includes(claimActive) ? claimActive : roles[0];
+
     req.user = user;
+    req.userRoles = roles;
+    req.activeRole = activeRole;
     next();
   } catch (err) {
     return res.status(401).json({
@@ -56,21 +90,17 @@ export const protect = async (req, res, next) => {
   }
 };
 
-export const ADMIN_ROLES = new Set(['admin', 'super_admin', 'department_admin']);
-export const VERIFIER_ROLES = new Set(['admin', 'super_admin', 'department_admin', 'verifier']);
-export const RESPONDER_ROLES = new Set(['volunteer', 'responder']);
-
-export const isAdminRole = (role) => ADMIN_ROLES.has(role);
-
 export const authorize = (...roles) => (req, res, next) => {
   if (!req.user) {
     return res.status(401).json({ success: false, message: 'Authentication required.' });
   }
-  const userRole = req.user.role;
-  const allowed =
-    roles.includes(userRole) ||
-    (roles.includes('admin') && ADMIN_ROLES.has(userRole)) ||
-    (roles.includes('volunteer') && RESPONDER_ROLES.has(userRole));
+  const effectiveRoles = req.userRoles || getUserRoles(req.user);
+  const allowed = effectiveRoles.some(
+    (userRole) =>
+      roles.includes(userRole) ||
+      (roles.includes('admin') && ADMIN_ROLES.has(userRole)) ||
+      (roles.includes('volunteer') && RESPONDER_ROLES.has(userRole))
+  );
   if (!allowed) {
     return res.status(403).json({
       success: false,

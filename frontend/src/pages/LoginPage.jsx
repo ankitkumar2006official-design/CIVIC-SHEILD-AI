@@ -136,24 +136,25 @@ export const LoginPage = () => {
     setError('');
     setLoading(true);
     try {
-      const user = await login(email, password);
+      const user = await login(email, password, selectedRole);
+      const userRoles = Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role];
       const actualAllowed = ROLE_SETS[selectedRole];
-      // SECURITY: Never trust the selected role card — verify the user's real backend role
-      if (!actualAllowed?.has(user.role)) {
+      // SECURITY: Never trust the selected role card — verify the user's real backend roles
+      if (!userRoles.some((r) => actualAllowed?.has(r))) {
         logout();
         setError(
           selectedRole === 'admin'
             ? 'This account does not have administrator permissions.'
-            : isHi
-            ? `प्रवेश अस्वीकृत। यह खाता "${roleLabel(user.role)}" के रूप में पंजीकृत है — कृपया सही पोर्टल चुनें।`
-            : `Access denied. This account is registered as "${roleLabel(user.role)}" — please return and select the matching portal.`
+            : `Your account does not currently have ${
+                selectedRole === 'volunteer' ? 'Volunteer' : 'Citizen'
+              } access. Contact an authorized administrator to request this role.`
         );
         return;
       }
 
       toast.success(isHi ? `स्वागत है, ${user.name}` : `Welcome back, ${user.name}`);
       const requestedFrom = location.state?.from;
-      const roleHome = getRoleHome(user.role);
+      const roleHome = getRoleHome(user.activeRole || selectedRole);
       const safeFrom =
         requestedFrom &&
         ((selectedRole === 'admin' && requestedFrom.startsWith('/admin')) ||

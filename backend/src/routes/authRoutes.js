@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   register,
   login,
+  switchActiveRole,
   getMe,
   updateProfile,
   changePassword,
@@ -15,6 +16,7 @@ import { validate } from '../middleware/validate.js';
 import {
   registerSchema,
   loginSchema,
+  switchRoleSchema,
   updateProfileSchema,
   changePasswordSchema,
   savedLocationSchema,
@@ -24,6 +26,7 @@ const router = Router();
 
 router.post('/register', validate(registerSchema), register);
 router.post('/login', validate(loginSchema), login);
+router.post('/switch-role', protect, validate(switchRoleSchema), switchActiveRole);
 router.get('/me', protect, getMe);
 router.patch('/profile', protect, validate(updateProfileSchema), updateProfile);
 router.post('/change-password', protect, validate(changePasswordSchema), changePassword);

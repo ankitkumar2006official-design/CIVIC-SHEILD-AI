@@ -2,14 +2,17 @@ import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
+const ADMIN_SET = new Set(['admin', 'super_admin', 'department_admin', 'verifier']);
+const VOLUNTEER_SET = new Set(['volunteer', 'responder']);
+
 export const getRoleHome = (role) => {
-  if (role === 'admin') return '/admin';
-  if (role === 'volunteer') return '/volunteer';
+  if (ADMIN_SET.has(role)) return '/admin';
+  if (VOLUNTEER_SET.has(role)) return '/volunteer';
   return '/citizen';
 };
 
 export const ProtectedRoute = ({ allowedRoles, children }) => {
-  const { user, loading, isAuthenticated } = useAuth();
+  const { user, roles, activeRole, loading, isAuthenticated } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -27,8 +30,9 @@ export const ProtectedRoute = ({ allowedRoles, children }) => {
     return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   }
 
-  if (allowedRoles && !allowedRoles.includes(user.role)) {
-    return <Navigate to={getRoleHome(user.role)} replace />;
+  const effectiveRoles = roles?.length ? roles : [user?.role].filter(Boolean);
+  if (allowedRoles && !effectiveRoles.some((r) => allowedRoles.includes(r))) {
+    return <Navigate to={getRoleHome(activeRole || user?.role)} replace />;
   }
 
   return children;

@@ -55,7 +55,10 @@ export const notifyAllAdmins = async ({
   isDemo = false,
 }) => {
   const admins = await User.find({
-    role: { $in: [...ADMIN_ROLES] },
+    $or: [
+      { role: { $in: [...ADMIN_ROLES] } },
+      { roles: { $in: [...ADMIN_ROLES] } },
+    ],
     isActive: true,
   }).select('_id');
   if (!admins.length) return [];

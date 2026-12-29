@@ -1,5 +1,5 @@
 import { Incident } from '../models/Incident.js';
-import { User } from '../models/User.js';
+import { User, normalizeRoles, pickPrimaryRole } from '../models/User.js';
 import { Assignment } from '../models/Assignment.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { Notification } from '../models/Notification.js';
@@ -45,7 +45,14 @@ export const getDashboardOverview = async (req, res, next) => {
       Incident.countDocuments({ ...scope, severity: 'Critical', incidentStatus: { $nin: ['Resolved', 'Rejected'] } }),
       Incident.countDocuments({ ...scope, severity: 'High', incidentStatus: { $nin: ['Resolved', 'Rejected'] } }),
       Incident.countDocuments({ ...scope, incidentStatus: 'Resolved' }),
-      User.countDocuments({ role: { $in: ['volunteer', 'responder'] }, isActive: true, availability: { $in: ['available', 'busy'] } }),
+      User.countDocuments({
+        $or: [
+          { role: { $in: ['volunteer', 'responder'] } },
+          { roles: { $in: ['volunteer', 'responder'] } },
+        ],
+        isActive: true,
+        availability: { $in: ['available', 'busy'] },
+      }),
       Assignment.countDocuments({ ...scope, status: 'pending' }),
       Assignment.countDocuments({ ...scope, status: { $in: ['pending', 'accepted', 'in_progress'] } }),
       Incident.find(scope)
@@ -952,7 +959,12 @@ export const exportAuditLogsCsv = async (req, res, next) => {
 
 export const getVolunteers = async (_req, res, next) => {
   try {
-    const volunteers = await User.find({ role: 'volunteer' })
+    const volunteers = await User.find({
+      $or: [
+        { role: { $in: ['volunteer', 'responder'] } },
+        { roles: { $in: ['volunteer', 'responder'] } },
+      ],
+    })
       .sort({ createdAt: -1 })
       .select('-passwordHash');
 
@@ -989,12 +1001,152 @@ export const getVolunteers = async (_req, res, next) => {
 export const getUsers = async (req, res, next) => {
   try {
     const filter = {};
-    if (req.query.role) filter.role = req.query.role;
+    if (req.query.role) {
+      filter.$or = [{ role: req.query.role }, { roles: req.query.role }];
+    }
+    if (req.query.search && req.query.search.trim()) {
+      const rx = new RegExp(req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      const searchCond = [{ name: rx }, { email: rx }];
+      if (filter.$or) {
+        filter.$and = [{ $or: filter.$or }, { $or: searchCond }];
+        delete filter.$or;
+      } else {
+        filter.$or = searchCond;
+      }
+    }
 
     const users = await User.find(filter).sort({ createdAt: -1 }).select('-passwordHash');
     res.json({
       success: true,
       users: users.map((u) => u.toSafeJSON()),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateUserRoles = async (req, res, next) => {
+  try {
+    const { roles: requestedRoles, reason } = req.body;
+    const target = await User.findById(req.params.id);
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    // Security safeguard 1: prevent self-role modification
+    if (target._id.toString() === req.user._id.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: 'You cannot modify your own roles. Another authorized administrator must update your access.',
+      });
+    }
+
+    const actorRoles = req.userRoles || req.user.getNormalizedRoles();
+    const isSuperAdmin = actorRoles.includes('super_admin');
+    const previousRoles = target.getNormalizedRoles();
+    const nextRoles = normalizeRoles(requestedRoles, 'citizen');
+
+    // Security safeguard 2: only super_admin can grant or revoke super_admin
+    const touchesSuperAdmin =
+      previousRoles.includes('super_admin') !== nextRoles.includes('super_admin');
+    if (touchesSuperAdmin && !isSuperAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only a super_admin can grant or revoke the super_admin role.',
+      });
+    }
+
+    // Security safeguard 3: prevent removing the last active super_admin
+    if (previousRoles.includes('super_admin') && !nextRoles.includes('super_admin')) {
+      const otherSuperAdmins = await User.countDocuments({
+        _id: { $ne: target._id },
+        isActive: true,
+        $or: [{ role: 'super_admin' }, { roles: 'super_admin' }],
+      });
+      if (otherSuperAdmins === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot remove super_admin from the last active super administrator.',
+        });
+      }
+    }
+
+    // Security safeguard 4: only admin/super_admin can grant admin or department_admin
+    const grantsAdmin =
+      !previousRoles.some((r) => ['admin', 'department_admin'].includes(r)) &&
+      nextRoles.some((r) => ['admin', 'department_admin'].includes(r));
+    if (grantsAdmin && !actorRoles.some((r) => ['admin', 'super_admin'].includes(r))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only an admin or super_admin can grant administrator privileges.',
+      });
+    }
+
+    target.roles = nextRoles;
+    target.role = pickPrimaryRole(nextRoles);
+    const added = nextRoles.filter((r) => !previousRoles.includes(r));
+    const removed = previousRoles.filter((r) => !nextRoles.includes(r));
+    const action = added.length && !removed.length ? 'granted' : removed.length && !added.length ? 'revoked' : 'updated';
+
+    target.roleHistory.push({
+      action,
+      previousRoles,
+      newRoles: nextRoles,
+      changedBy: req.user._id,
+      changedByName: req.user.name,
+      reason: reason || 'Updated via Admin Role Management',
+    });
+    await target.save();
+
+    await recordAuditLog({
+      admin: req.user,
+      action: 'USER_ROLES_UPDATED',
+      details: {
+        targetUserId: target._id,
+        targetEmail: target.email,
+        previousRoles,
+        newRoles: nextRoles,
+        added,
+        removed,
+        reason: reason || '',
+      },
+      isDemo: target.isDemo,
+    });
+
+    res.json({
+      success: true,
+      message: `Roles updated for ${target.name}.`,
+      user: target.toSafeJSON(),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getUserRoleHistory = async (req, res, next) => {
+  try {
+    const target = await User.findById(req.params.id).select('name email role roles roleHistory');
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+    const auditEntries = await AuditLog.find({
+      action: 'USER_ROLES_UPDATED',
+      'details.targetUserId': target._id,
+    })
+      .sort({ createdAt: -1 })
+      .limit(25)
+      .lean();
+
+    res.json({
+      success: true,
+      user: {
+        id: target._id,
+        name: target.name,
+        email: target.email,
+        roles: target.getNormalizedRoles(),
+      },
+      roleHistory: [...(target.roleHistory || [])].reverse(),
+      auditEntries,
     });
   } catch (err) {
     next(err);

@@ -9,6 +9,8 @@ import {
   getVolunteers,
   getUsers,
   toggleUserStatus,
+  updateUserRoles,
+  getUserRoleHistory,
   createAssignment,
   getAdminAssignments,
   getAuditLogs,
@@ -49,6 +51,7 @@ import {
   reassignAssignmentSchema,
   updateAvailabilitySchema,
   updateUserStatusSchema,
+  updateUserRolesSchema,
   duplicateReviewSchema,
   approvePrioritySchema,
 } from '../validators/schemas.js';
@@ -86,6 +89,8 @@ router.get('/analytics', getAnalytics);
 router.get('/volunteers', getVolunteers);
 router.get('/users', getUsers);
 router.patch('/users/:id/status', validate(updateUserStatusSchema), toggleUserStatus);
+router.patch('/users/:id/roles', validate(updateUserRolesSchema), updateUserRoles);
+router.get('/users/:id/role-history', getUserRoleHistory);
 router.get('/assignments', getAdminAssignments);
 router.post('/assignments', validate(createAssignmentSchema), createAssignment);
 router.get('/audit-logs', getAuditLogs);

@@ -1,6 +1,32 @@
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
-import { signToken } from '../middleware/auth.js';
+import {
+  signToken,
+  getUserRoles,
+  ADMIN_ROLES,
+  VERIFIER_ROLES,
+  RESPONDER_ROLES,
+} from '../middleware/auth.js';
+
+const PORTAL_LABEL = {
+  admin: 'Administrator',
+  volunteer: 'Volunteer',
+  citizen: 'Citizen',
+};
+
+const userCanEnterPortal = (roles, portal) => {
+  if (portal === 'admin') return roles.some((r) => VERIFIER_ROLES.has(r));
+  if (portal === 'volunteer') return roles.some((r) => RESPONDER_ROLES.has(r));
+  if (portal === 'citizen') return roles.includes('citizen');
+  return false;
+};
+
+const resolveActiveRoleForPortal = (roles, portal) => {
+  if (portal === 'admin') return roles.find((r) => ADMIN_ROLES.has(r)) || roles.find((r) => VERIFIER_ROLES.has(r)) || roles[0];
+  if (portal === 'volunteer') return roles.find((r) => RESPONDER_ROLES.has(r)) || roles[0];
+  if (portal === 'citizen') return 'citizen';
+  return roles[0];
+};
 
 export const register = async (req, res, next) => {
   try {
@@ -24,6 +50,7 @@ export const register = async (req, res, next) => {
       email,
       passwordHash,
       role: assignedRole,
+      roles: [assignedRole],
       phone,
       location: {
         city: city || '',
@@ -33,13 +60,15 @@ export const register = async (req, res, next) => {
       availability: assignedRole === 'volunteer' ? 'available' : 'offline',
     });
 
-    const token = signToken(user);
+    const token = signToken(user, assignedRole);
 
     res.status(201).json({
       success: true,
       message: 'Account registered successfully.',
       token,
-      user: user.toSafeJSON(),
+      activeRole: assignedRole,
+      roles: user.getNormalizedRoles(),
+      user: user.toSafeJSON(assignedRole),
     });
   } catch (err) {
     next(err);
@@ -48,7 +77,7 @@ export const register = async (req, res, next) => {
 
 export const login = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, requestedRole } = req.body;
 
     const user = await User.findOne({ email }).select('+passwordHash');
     if (!user) {
@@ -73,13 +102,61 @@ export const login = async (req, res, next) => {
       });
     }
 
-    const token = signToken(user);
+    const roles = getUserRoles(user);
+    if (requestedRole && !userCanEnterPortal(roles, requestedRole)) {
+      const label = PORTAL_LABEL[requestedRole] || requestedRole;
+      return res.status(403).json({
+        success: false,
+        message:
+          requestedRole === 'admin'
+            ? 'This account does not have administrator permissions.'
+            : `Your account does not currently have ${label} access. Contact an authorized administrator to request this role.`,
+      });
+    }
+
+    const activeRole = requestedRole
+      ? resolveActiveRoleForPortal(roles, requestedRole)
+      : user.role || roles[0];
+
+    const token = signToken(user, activeRole);
 
     res.json({
       success: true,
       message: 'Login successful.',
       token,
-      user: user.toSafeJSON(),
+      activeRole,
+      roles,
+      user: user.toSafeJSON(activeRole),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const switchActiveRole = async (req, res, next) => {
+  try {
+    const { activeRole: requestedPortal } = req.body;
+    const roles = getUserRoles(req.user);
+
+    // Strictly verify against fresh DB-backed roles — NEVER grants new roles
+    if (!userCanEnterPortal(roles, requestedPortal)) {
+      const label = PORTAL_LABEL[requestedPortal] || requestedPortal;
+      return res.status(403).json({
+        success: false,
+        message: `Your account does not currently have ${label} access. Contact an authorized administrator to request this role.`,
+      });
+    }
+
+    const nextActiveRole = resolveActiveRoleForPortal(roles, requestedPortal);
+    const token = signToken(req.user, nextActiveRole);
+
+    res.json({
+      success: true,
+      message: `Switched active portal to ${PORTAL_LABEL[requestedPortal] || nextActiveRole}.`,
+      token,
+      activeRole: nextActiveRole,
+      roles,
+      user: req.user.toSafeJSON(nextActiveRole),
     });
   } catch (err) {
     next(err);
@@ -87,9 +164,12 @@ export const login = async (req, res, next) => {
 };
 
 export const getMe = async (req, res) => {
+  const roles = req.userRoles || getUserRoles(req.user);
   res.json({
     success: true,
-    user: req.user.toSafeJSON(),
+    activeRole: req.activeRole || req.user.role,
+    roles,
+    user: req.user.toSafeJSON(req.activeRole),
   });
 };
 
@@ -103,7 +183,7 @@ export const updateProfile = async (req, res, next) => {
     if (address !== undefined) updates['location.address'] = address;
     if (city !== undefined) updates['location.city'] = city;
     if (serviceArea !== undefined) updates['location.serviceArea'] = serviceArea;
-    if (req.user.role === 'volunteer') {
+    if (req.user.hasRole?.('volunteer') || req.user.hasRole?.('responder') || req.user.role === 'volunteer') {
       if (skills !== undefined) updates.skills = skills;
       if (availability !== undefined) updates.availability = availability;
     }

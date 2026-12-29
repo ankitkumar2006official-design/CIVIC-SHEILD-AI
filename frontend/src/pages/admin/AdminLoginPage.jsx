@@ -41,8 +41,9 @@ export const AdminLoginPage = () => {
     setError('');
     setLoading(true);
     try {
-      const user = await login(email.trim(), password);
-      if (!user || !AUTHORIZED_ADMIN_ROLES.has(user.role)) {
+      const user = await login(email.trim(), password, 'admin');
+      const userRoles = Array.isArray(user?.roles) && user.roles.length ? user.roles : [user?.role];
+      if (!user || !userRoles.some((r) => AUTHORIZED_ADMIN_ROLES.has(r))) {
         logout();
         setError('This account does not have administrator permissions.');
         return;

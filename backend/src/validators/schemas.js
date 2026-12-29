@@ -25,6 +25,28 @@ export const registerSchema = z.object({
 export const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid email address').toLowerCase(),
   password: z.string().min(1, 'Password is required'),
+  requestedRole: z.enum(['citizen', 'volunteer', 'admin']).optional(),
+});
+
+export const switchRoleSchema = z.object({
+  activeRole: z.enum(['citizen', 'volunteer', 'admin']),
+});
+
+export const updateUserRolesSchema = z.object({
+  roles: z
+    .array(
+      z.enum([
+        'citizen',
+        'volunteer',
+        'verifier',
+        'responder',
+        'department_admin',
+        'admin',
+        'super_admin',
+      ])
+    )
+    .min(1, 'At least one role must be assigned'),
+  reason: z.string().trim().max(400).optional().default(''),
 });
 
 export const updateProfileSchema = z.object({
