@@ -25,8 +25,32 @@
   }
 }
 
+:root {
+  --cs-deep-navy: #071426;
+  --cs-dark-navy: #0B1B30;
+  --cs-panel: #10243B;
+  --cs-secondary-blue: #173653;
+  --cs-electric-blue: #3185FF;
+  --cs-cyan: #22D3C5;
+  --cs-red: #EF4444;
+  --cs-amber: #F59E0B;
+  --cs-green: #10B981;
+}
+
 html {
   scroll-behavior: smooth;
+}
+
+.cs-intel-grid {
+  background-image:
+    linear-gradient(to right, rgba(34, 211, 197, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(49, 133, 255, 0.07) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.cs-command-strip {
+  background: linear-gradient(135deg, #071426 0%, #0B1B30 55%, #10243B 100%);
+  border-color: rgba(34, 211, 197, 0.22);
 }
 
 /* Explicit high-contrast white button (immune to dark-mode .bg-white remapping) */

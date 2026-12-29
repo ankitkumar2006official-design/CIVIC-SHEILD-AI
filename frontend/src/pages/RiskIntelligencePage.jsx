@@ -174,13 +174,32 @@ export const RiskIntelligencePage = () => {
       }
     >
       <div className="space-y-6">
-        <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <p>
-            <strong>Responsible Intelligence Notice:</strong>{' '}
-            {disclaimer ||
-              'Risk scores are statistical indicators from stored reports and weather observations — NOT scientifically validated disaster probabilities or official warnings. A single unverified report is capped at Moderate (≤39/100).'}
-          </p>
+        {/* 3-Layer Data Separation Banner */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-card">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[#3185FF]">
+              1 · Observed Incident Data
+            </p>
+            <p className="text-slate-600 mt-1">
+              Stored MongoDB citizen reports, timestamps, and verified GPS coordinates.
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+              2 · Computed Risk Indicators
+            </p>
+            <p className="text-amber-900 mt-1">
+              Deterministic DBSCAN clusters & scores — NOT confirmed disaster predictions. Single unverified report capped ≤39.
+            </p>
+          </div>
+          <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-teal-800">
+              3 · AI-Generated Recommendations
+            </p>
+            <p className="text-teal-900 mt-1">
+              Groq narrative explanations supporting human administrators — never automated verification or dispatch.
+            </p>
+          </div>
         </div>
 
         {/* Filters */}

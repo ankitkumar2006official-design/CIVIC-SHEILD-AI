@@ -7,6 +7,7 @@ import { DemoProvider } from './context/DemoContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
@@ -49,7 +50,8 @@ const VOLUNTEER_ALL = ['volunteer', 'responder', ...ADMIN_ALL];
 
 export default function App() {
   return (
-    <BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
       <ThemeProvider>
         <ToastProvider>
           <AuthProvider>
@@ -304,5 +306,6 @@ export default function App() {
         </ToastProvider>
       </ThemeProvider>
     </BrowserRouter>
+    </ErrorBoundary>
   );
 }

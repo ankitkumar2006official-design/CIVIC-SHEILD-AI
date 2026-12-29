@@ -30,6 +30,7 @@ import {
   GitCompareArrows,
   Clock,
   Globe,
+  Search,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { NotificationBell } from './NotificationBell';
@@ -109,7 +110,7 @@ export const Layout = ({ title, subtitle, actions, children }) => {
   };
 
   const sidebarContent = (isMobile = false) => (
-    <div className="flex flex-col h-full bg-[#101D36] text-white">
+    <div className="flex flex-col h-full bg-gradient-to-b from-[#071426] via-[#0B1B30] to-[#071426] text-[#F8FAFC] border-r border-white/[0.07]">
       <div className="px-4 py-5 border-b border-navy-700/80 flex items-center justify-between">
         <Link to="/" onClick={() => setSidebarOpen(false)}>
           <Logo dark compact={!isMobile && collapsed} />
@@ -154,8 +155,8 @@ export const Layout = ({ title, subtitle, actions, children }) => {
                 !isMobile && collapsed ? 'justify-center' : ''
               } ${
                 isActive
-                  ? 'bg-[#18B9AE]/15 text-[#22D3C5] border border-[#18B9AE]/40 shadow-sm'
-                  : 'text-slate-200 hover:bg-white/10 hover:text-white border border-transparent'
+                  ? 'bg-[#22D3C5]/15 text-[#22D3C5] border border-[#22D3C5]/40 shadow-sm'
+                  : 'text-slate-300 hover:bg-white/[0.08] hover:text-white border border-transparent'
               }`
             }
           >
@@ -271,17 +272,28 @@ export const Layout = ({ title, subtitle, actions, children }) => {
 
             <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
               {roleKey === 'admin' && (
-                <button
-                  onClick={() => setIncludeDemo((v) => !v)}
+                <>
+                  <Link
+                    to="/admin/incidents"
+                    title="Search & verify incidents"
+                    aria-label="Search incidents"
+                    className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-navy-600 bg-slate-50 dark:bg-navy-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-[#22D3C5] hover:text-[#0F172A] dark:hover:text-white transition-colors"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span className="hidden xl:inline">Search Incidents</span>
+                  </Link>
+                  <button
+                    onClick={() => setIncludeDemo((v) => !v)}
                   className={`hidden md:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold border transition-colors ${
                     includeDemo
                       ? 'bg-amber-50 text-amber-800 border-amber-200'
                       : 'bg-slate-100 text-slate-600 border-slate-200'
                   }`}
                 >
-                  <FlaskConical className="w-3 h-3" />
-                  {includeDemo ? 'Demo: Shown' : 'Real Only'}
-                </button>
+                    <FlaskConical className="w-3 h-3" />
+                    {includeDemo ? 'Demo: Shown' : 'Real Only'}
+                  </button>
+                </>
               )}
 
               <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-navy-600 bg-slate-50 dark:bg-navy-900 p-0.5 text-[11px] font-semibold" role="group" aria-label="Language switcher">

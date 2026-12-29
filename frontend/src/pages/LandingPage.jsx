@@ -299,15 +299,10 @@ export const LandingPage = () => {
       </header>
 
       {/* Hero Section */}
-      <section className="relative bg-gradient-to-br from-[#0B1530] via-[#111F3D] to-[#0B1530] text-white border-b border-white/10 overflow-hidden">
+      <section className="relative bg-gradient-to-br from-[#071426] via-[#0B1B30] to-[#10243B] text-white border-b border-white/10 overflow-hidden">
         {/* Subtle grid accent */}
         <div
-          className="pointer-events-none absolute inset-0 opacity-[0.06]"
-          style={{
-            backgroundImage:
-              'linear-gradient(to right, #22D3C5 1px, transparent 1px), linear-gradient(to bottom, #22D3C5 1px, transparent 1px)',
-            backgroundSize: '44px 44px',
-          }}
+          className="pointer-events-none absolute inset-0 cs-intel-grid opacity-70"
           aria-hidden="true"
         />
 
@@ -327,9 +322,9 @@ export const LandingPage = () => {
             </div>
 
             <h1 className="text-3xl sm:text-5xl lg:text-[3.35rem] font-extrabold tracking-tight leading-[1.1] text-white">
-              Smarter Emergency Response.{' '}
-              <span className="bg-gradient-to-r from-[#22D3C5] via-[#35CFC0] to-[#16B8A6] bg-clip-text text-transparent">
-                Safer Communities.
+              Intelligence That Strengthens{' '}
+              <span className="bg-gradient-to-r from-[#22D3C5] via-[#3185FF] to-[#22D3C5] bg-clip-text text-transparent">
+                Emergency Response.
               </span>
             </h1>
 
@@ -344,20 +339,20 @@ export const LandingPage = () => {
               <Link to={reportDestination}>
                 <Button variant="emergency" size="lg">
                   <AlertTriangle className="w-4 h-4" />
-                  Report an Incident
+                  Report an Emergency
+                </Button>
+              </Link>
+              <Link to={isAuthenticated ? getRoleHome(user?.role) : '/admin/login'}>
+                <Button variant="white" size="lg">
+                  Explore Command Center
+                  <ArrowRight className="w-4 h-4" />
                 </Button>
               </Link>
               <a href="#platform">
-                <Button variant="white" size="lg">
+                <Button variant="darkOutline" size="lg">
                   Explore Platform
-                  <ArrowRight className="w-4 h-4" />
                 </Button>
               </a>
-              <Link to={isAuthenticated ? getRoleHome(user?.role) : '/login'}>
-                <Button variant="darkOutline" size="lg">
-                  {isAuthenticated ? 'Go to Dashboard' : 'Sign In'}
-                </Button>
-              </Link>
             </div>
 
             {/* Trust Indicators */}

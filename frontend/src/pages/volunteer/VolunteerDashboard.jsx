@@ -8,15 +8,20 @@ import { AssignmentBadge, SeverityBadge, DemoTag } from '../../components/ui/Bad
 import { api, getErrorMessage } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
+import { useSocket } from '../../context/SocketContext';
 import { formatRelativeTime } from '../../lib/formatters';
+
+const LIFECYCLE_STEPS = ['pending', 'accepted', 'in_progress', 'arrived', 'completed'];
 
 export const VolunteerDashboard = () => {
   const { user } = useAuth();
+  const { socket } = useSocket();
   const toast = useToast();
   const [stats, setStats] = useState({ pending: 0, active: 0, completed: 0, declined: 0 });
   const [assignments, setAssignments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
+  const [declineReasons, setDeclineReasons] = useState({});
 
   const load = useCallback(async () => {
     try {
@@ -37,11 +42,33 @@ export const VolunteerDashboard = () => {
     load();
   }, [load]);
 
+  useEffect(() => {
+    if (!socket) return;
+    const onRefresh = () => load();
+    socket.on('assignment:created', onRefresh);
+    socket.on('assignment:reassigned', onRefresh);
+    socket.on('assignment:updated', onRefresh);
+    return () => {
+      socket.off('assignment:created', onRefresh);
+      socket.off('assignment:reassigned', onRefresh);
+      socket.off('assignment:updated', onRefresh);
+    };
+  }, [socket, load]);
+
   const act = async (id, status) => {
+    const declineReason = (declineReasons[id] || '').trim();
+    if (status === 'declined' && !declineReason) {
+      toast.error('Please enter a brief reason before declining.');
+      return;
+    }
     setBusyId(id);
     try {
-      await api.patch(`/volunteer/assignments/${id}`, { status });
+      await api.patch(`/volunteer/assignments/${id}`, {
+        status,
+        ...(status === 'declined' ? { declineReason } : {}),
+      });
       toast.success(`Assignment ${status.replace('_', ' ')}.`);
+      setDeclineReasons((m) => ({ ...m, [id]: '' }));
       load();
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -51,7 +78,7 @@ export const VolunteerDashboard = () => {
   };
 
   const pendingOrActive = assignments.filter((a) =>
-    ['pending', 'accepted', 'in_progress'].includes(a.status)
+    ['pending', 'accepted', 'in_progress', 'arrived'].includes(a.status)
   );
 
   return (
@@ -132,6 +159,22 @@ export const VolunteerDashboard = () => {
                       </p>
                     )}
 
+                    {/* Visual Lifecycle Stepper */}
+                    <div className="grid grid-cols-5 gap-1.5 pt-1">
+                      {LIFECYCLE_STEPS.map((st, idx) => {
+                        const curIdx = LIFECYCLE_STEPS.indexOf(a.status);
+                        const done = idx <= curIdx;
+                        return (
+                          <div key={st} className="space-y-1">
+                            <div className={`h-1.5 rounded-full ${done ? 'bg-[#22D3C5]' : 'bg-slate-200'}`} />
+                            <p className={`text-[9px] uppercase text-center font-semibold ${done ? 'text-teal-700' : 'text-slate-400'}`}>
+                              {st.replace('_', ' ')}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+
                     <div className="flex flex-wrap items-center gap-2">
                       {a.status === 'pending' && (
                         <>
@@ -143,6 +186,12 @@ export const VolunteerDashboard = () => {
                           >
                             Accept Assignment
                           </Button>
+                          <input
+                            value={declineReasons[a._id] || ''}
+                            onChange={(e) => setDeclineReasons((m) => ({ ...m, [a._id]: e.target.value }))}
+                            placeholder="Reason if declining…"
+                            className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                          />
                           <Button
                             size="sm"
                             variant="dangerOutline"
@@ -160,10 +209,20 @@ export const VolunteerDashboard = () => {
                           loading={busyId === a._id}
                           onClick={() => act(a._id, 'in_progress')}
                         >
-                          Mark In Progress
+                          Start Response
                         </Button>
                       )}
-                      {['accepted', 'in_progress'].includes(a.status) && (
+                      {a.status === 'in_progress' && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={busyId === a._id}
+                          onClick={() => act(a._id, 'arrived')}
+                        >
+                          Mark Arrived
+                        </Button>
+                      )}
+                      {['accepted', 'in_progress', 'arrived'].includes(a.status) && (
                         <Button
                           size="sm"
                           variant="teal"
