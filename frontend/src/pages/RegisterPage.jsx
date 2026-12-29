@@ -33,7 +33,7 @@ const ROLE_CARDS = [
       en: 'Manage emergency operations, verify incidents, coordinate departments and monitor response.',
       hi: 'आपातकालीन संचालन प्रबंधित करें, घटनाएँ सत्यापित करें और विभाग समन्वित करें।',
     },
-    cta: { en: 'Administrator Access Info', hi: 'प्रशासक प्रवेश जानकारी' },
+    cta: { en: 'Continue as Administrator', hi: 'प्रशासक के रूप में जारी रखें' },
     badge: { en: 'Authorised Only', hi: 'केवल अधिकृत' },
     iconBg: 'bg-[#0B1B30] text-[#22D3C5] border-[#22D3C5]/30',
     accentBorder: 'hover:border-[#22D3C5]',
@@ -77,7 +77,7 @@ export const RegisterPage = () => {
   const [searchParams] = useSearchParams();
 
   const paramRole = searchParams.get('role');
-  const initialRole = ['admin', 'citizen', 'volunteer'].includes(paramRole) ? paramRole : null;
+  const initialRole = ['citizen', 'volunteer'].includes(paramRole) ? paramRole : null;
 
   const [selectedRole, setSelectedRole] = useState(initialRole);
   const [form, setForm] = useState({
@@ -98,6 +98,10 @@ export const RegisterPage = () => {
   const activeCard = ROLE_CARDS.find((c) => c.id === selectedRole) || null;
 
   const selectRole = (roleId) => {
+    if (roleId === 'admin') {
+      navigate('/admin/login');
+      return;
+    }
     setSelectedRole(roleId);
     setError('');
     setSuccessMsg('');

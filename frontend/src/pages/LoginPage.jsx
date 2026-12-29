@@ -142,7 +142,9 @@ export const LoginPage = () => {
       if (!actualAllowed?.has(user.role)) {
         logout();
         setError(
-          isHi
+          selectedRole === 'admin'
+            ? 'This account does not have administrator permissions.'
+            : isHi
             ? `प्रवेश अस्वीकृत। यह खाता "${roleLabel(user.role)}" के रूप में पंजीकृत है — कृपया सही पोर्टल चुनें।`
             : `Access denied. This account is registered as "${roleLabel(user.role)}" — please return and select the matching portal.`
         );
