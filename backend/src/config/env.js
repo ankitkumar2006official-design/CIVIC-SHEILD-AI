@@ -28,6 +28,9 @@ export const env = {
   GROQ_VISION_MODEL: process.env.GROQ_VISION_MODEL || '',
   CLIENT_URLS: parseOrigins(process.env.CLIENT_URL),
   ALLOW_DEMO_RESET: process.env.ALLOW_DEMO_RESET !== 'false',
+  DEMO_ADMIN_ENABLED: process.env.DEMO_ADMIN_ENABLED === 'true',
+  DEMO_ADMIN_EMAIL: (process.env.DEMO_ADMIN_EMAIL || 'admin.demo@civicshield.ai').trim().toLowerCase(),
+  DEMO_ADMIN_PASSWORD: process.env.DEMO_ADMIN_PASSWORD || '',
 };
 
 export const validateRequiredEnv = () => {

@@ -4,10 +4,28 @@ import { recordAuditLog } from '../services/auditService.js';
 
 export const getDemoInfo = (_req, res) => {
   const exposeCredentials = env.ALLOW_DEMO_RESET && env.NODE_ENV !== 'production';
+  const exposeDemoAdminPassword =
+    env.DEMO_ADMIN_ENABLED &&
+    env.NODE_ENV !== 'production' &&
+    Boolean(env.DEMO_ADMIN_PASSWORD);
+
   res.json({
     success: true,
     allowReset: env.ALLOW_DEMO_RESET,
     note: 'Simulated hackathon demonstration accounts and incidents are strictly labelled [DEMO] / isDemo:true.',
+    demoAdmin: {
+      enabled: env.DEMO_ADMIN_ENABLED,
+      email: env.DEMO_ADMIN_EMAIL,
+      role: 'admin',
+      accountType: 'hackathon_demo',
+      credentialsAvailable: exposeDemoAdminPassword,
+      ...(exposeDemoAdminPassword ? { password: env.DEMO_ADMIN_PASSWORD } : {}),
+      instructions: env.DEMO_ADMIN_ENABLED
+        ? exposeDemoAdminPassword
+          ? 'Click "Login as Demo Administrator" to autofill demo credentials.'
+          : 'Demo admin password is hidden in this environment. Retrieve DEMO_ADMIN_PASSWORD from the hackathon organizer or backend environment settings.'
+        : 'Hackathon Demo Administrator access is disabled in this environment (DEMO_ADMIN_ENABLED=false).',
+    },
     accounts: DEMO_ACCOUNTS.map(({ name, email, password, role }) => ({
       name,
       email,

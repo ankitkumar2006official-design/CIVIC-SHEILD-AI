@@ -41,7 +41,7 @@ import {
   createDepartment,
   updateDepartment,
 } from '../controllers/departmentController.js';
-import { protect, authorize } from '../middleware/auth.js';
+import { protect, authorize, guardDemoAdmin } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import {
   verifyIncidentSchema,
@@ -58,7 +58,7 @@ import {
 
 const router = Router();
 
-router.use(protect, authorize('admin'));
+router.use(protect, authorize('admin'), guardDemoAdmin);
 
 router.get('/dashboard', getDashboardOverview);
 router.get('/incidents', getAdminIncidents);

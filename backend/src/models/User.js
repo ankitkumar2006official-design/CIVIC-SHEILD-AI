@@ -161,6 +161,12 @@ const userSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
+    accountType: {
+      type: String,
+      enum: ['standard', 'hackathon_demo'],
+      default: 'standard',
+      index: true,
+    },
     isActive: {
       type: Boolean,
       default: true,
@@ -210,6 +216,7 @@ userSchema.methods.toSafeJSON = function (activeRole = null) {
       emailAlerts: false,
     },
     isDemo: this.isDemo,
+    accountType: this.accountType || (this.isDemo ? 'hackathon_demo' : 'standard'),
     isActive: this.isActive,
     createdAt: this.createdAt,
   };

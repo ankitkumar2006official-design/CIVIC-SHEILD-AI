@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { env } from '../config/env.js';
 import { User } from '../models/User.js';
 import {
   signToken,
@@ -91,6 +92,14 @@ export const login = async (req, res, next) => {
       return res.status(403).json({
         success: false,
         message: 'This account has been deactivated. Contact an administrator.',
+      });
+    }
+
+    // Gate dedicated hackathon_demo administrator account behind DEMO_ADMIN_ENABLED
+    if (user.accountType === 'hackathon_demo' && !env.DEMO_ADMIN_ENABLED) {
+      return res.status(403).json({
+        success: false,
+        message: 'The Hackathon Demo Administrator account is currently disabled in this environment.',
       });
     }
 

@@ -8,6 +8,46 @@ export const RESPONDER_ROLES = new Set(['volunteer', 'responder']);
 
 export const isAdminRole = (role) => ADMIN_ROLES.has(role);
 
+export const isHackathonDemoAccount = (user) =>
+  Boolean(user && (user.accountType === 'hackathon_demo' || user.isDemo === true));
+
+/**
+ * Safety sandbox for hackathon_demo administrator accounts:
+ * - Forces read queries to simulated [DEMO] records only (never exposes real citizens).
+ * - Blocks sensitive account/role/broadcast/department mutations.
+ */
+export const guardDemoAdmin = (req, res, next) => {
+  if (!isHackathonDemoAccount(req.user)) return next();
+
+  const path = req.path || '';
+  const method = (req.method || '').toUpperCase();
+
+  // Force demo-only read scope
+  if (method === 'GET') {
+    req.query.includeDemo = 'only';
+    req.demoRestricted = true;
+    return next();
+  }
+
+  // Block sensitive user/role/system-wide mutations
+  const blockedPatterns = [
+    /^\/users\/[^/]+\/status$/,
+    /^\/users\/[^/]+\/roles$/,
+    /^\/notifications\/broadcast$/,
+    /^\/departments(\/[^/]+)?$/,
+  ];
+  if (blockedPatterns.some((rx) => rx.test(path))) {
+    return res.status(403).json({
+      success: false,
+      message:
+        'Hackathon demo administrator accounts cannot modify user accounts, roles, departments, or send system broadcasts.',
+    });
+  }
+
+  req.demoRestricted = true;
+  next();
+};
+
 export const getUserRoles = (user) =>
   typeof user?.getNormalizedRoles === 'function'
     ? user.getNormalizedRoles()

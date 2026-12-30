@@ -16,7 +16,11 @@ import { detectPotentialDuplicates } from '../services/duplicateService.js';
 
 export const getDashboardOverview = async (req, res, next) => {
   try {
-    const scope = req.query.includeDemo === 'false' ? { isDemo: false } : {};
+    const scope = req.demoRestricted
+      ? { isDemo: true }
+      : req.query.includeDemo === 'false'
+      ? { isDemo: false }
+      : {};
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
 
@@ -159,6 +163,13 @@ export const verifyIncident = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: 'A rejection reason is mandatory when rejecting an incident report.',
+      });
+    }
+
+    if (req.demoRestricted && !incident.isDemo) {
+      return res.status(403).json({
+        success: false,
+        message: 'Hackathon demo accounts can only verify or reject simulated [DEMO] incidents.',
       });
     }
 
@@ -957,9 +968,10 @@ export const exportAuditLogsCsv = async (req, res, next) => {
   }
 };
 
-export const getVolunteers = async (_req, res, next) => {
+export const getVolunteers = async (req, res, next) => {
   try {
     const volunteers = await User.find({
+      ...(req.demoRestricted ? { isDemo: true } : {}),
       $or: [
         { role: { $in: ['volunteer', 'responder'] } },
         { roles: { $in: ['volunteer', 'responder'] } },
@@ -1000,7 +1012,7 @@ export const getVolunteers = async (_req, res, next) => {
 
 export const getUsers = async (req, res, next) => {
   try {
-    const filter = {};
+    const filter = req.demoRestricted ? { isDemo: true } : {};
     if (req.query.role) {
       filter.$or = [{ role: req.query.role }, { roles: req.query.role }];
     }

@@ -100,18 +100,52 @@ export const LoginPage = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Demo accounts state (collapsible)
+  // Demo accounts state (dedicated Demo Admin + collapsible Citizen/Volunteer demo drawer)
   const [demoOpen, setDemoOpen] = useState(false);
+  const [demoAdmin, setDemoAdmin] = useState(null);
   const [demoAccounts, setDemoAccounts] = useState([]);
   const [demoLoaded, setDemoLoaded] = useState(false);
+  const [demoNotice, setDemoNotice] = useState('');
 
   useEffect(() => {
     api
       .get('/demo/info')
-      .then((res) => setDemoAccounts(res.data.accounts || []))
-      .catch(() => setDemoAccounts([]))
+      .then((res) => {
+        setDemoAdmin(res.data.demoAdmin || null);
+        // Keep citizen/volunteer accounts separate from the dedicated Hackathon Demo Administrator
+        setDemoAccounts((res.data.accounts || []).filter((a) => a.role !== 'admin'));
+      })
+      .catch(() => {
+        setDemoAdmin(null);
+        setDemoAccounts([]);
+      })
       .finally(() => setDemoLoaded(true));
   }, []);
+
+  const handleDemoAdminClick = () => {
+    const emailToUse = demoAdmin?.email || 'admin.demo@civicshield.ai';
+    setSelectedRole('admin');
+    setEmail(emailToUse);
+    setError('');
+    if (demoAdmin?.enabled === false) {
+      setPassword('');
+      setDemoNotice(
+        demoAdmin.instructions ||
+          'Hackathon Demo Administrator access is disabled in this environment.'
+      );
+      return;
+    }
+    if (demoAdmin?.credentialsAvailable && demoAdmin?.password) {
+      setPassword(demoAdmin.password);
+      setDemoNotice('Demo Administrator credentials filled. Click "Continue as Admin" to sign in.');
+    } else {
+      setPassword('');
+      setDemoNotice(
+        demoAdmin?.instructions ||
+          'Email filled. Obtain DEMO_ADMIN_PASSWORD from the hackathon organizer or backend environment settings, then click Sign In.'
+      );
+    }
+  };
 
   const activeCard = ROLE_CARDS.find((c) => c.id === selectedRole) || null;
   const isHi = lang === 'hi';
@@ -364,6 +398,16 @@ export const LoginPage = () => {
                   </div>
                 )}
 
+                {demoNotice && selectedRole === 'admin' && !error && (
+                  <div
+                    role="status"
+                    className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2"
+                  >
+                    <FlaskConical className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                    <span>{demoNotice}</span>
+                  </div>
+                )}
+
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div>
                     <label htmlFor="login-email" className="block text-xs font-semibold text-[#0F172A] mb-1">
@@ -450,8 +494,30 @@ export const LoginPage = () => {
           )}
         </AnimatePresence>
 
-        {/* Collapsible Hackathon Demo Accounts */}
-        <div className="w-full max-w-2xl mt-8">
+        {/* Dedicated Hackathon Demo Access (Admin Demo + separate Citizen/Volunteer accounts) */}
+        <div className="w-full max-w-2xl mt-8 space-y-3">
+          <div className="rounded-2xl border border-[#22D3C5]/35 bg-[#0B1B30]/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#22D3C5] flex items-center gap-1.5">
+                <FlaskConical className="w-4 h-4" />
+                Hackathon Demo Access
+              </p>
+              <p className="text-[11px] text-slate-300">
+                Dedicated <span className="font-mono text-white">{demoAdmin?.email || 'admin.demo@civicshield.ai'}</span> sandbox — simulated records only, never touches real citizen data.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="teal"
+              size="sm"
+              onClick={handleDemoAdminClick}
+              className="shrink-0"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              Login as Demo Administrator
+            </Button>
+          </div>
+
           <div className="rounded-xl border border-amber-400/35 bg-[#0B1B30]/80 overflow-hidden">
             <button
               type="button"
@@ -461,7 +527,7 @@ export const LoginPage = () => {
             >
               <span className="inline-flex items-center gap-2">
                 <FlaskConical className="w-4 h-4 text-amber-400" />
-                {isHi ? 'हैकाथॉन डेमो खाते आज़माएँ' : 'Try Hackathon Demo Accounts'}
+                {isHi ? 'नागरिक व स्वयंसेवक डेमो खाते' : 'Try Citizen & Volunteer Demo Accounts'}
               </span>
               {demoOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </button>

@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
-import { User } from '../models/User.js';
+import { env } from '../config/env.js';
+import { User, normalizeRoles, pickPrimaryRole } from '../models/User.js';
 import { Incident } from '../models/Incident.js';
 import { Assignment } from '../models/Assignment.js';
 import { Notification } from '../models/Notification.js';
@@ -47,6 +48,76 @@ export const DEMO_ACCOUNTS = [
   },
 ];
 
+/**
+ * Idempotently provisions or updates the dedicated Hackathon Administrator Demo Account
+ * strictly from backend environment variables (DEMO_ADMIN_ENABLED, DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD).
+ * - NEVER hardcodes passwords.
+ * - NEVER grants super_admin.
+ * - NEVER modifies real (non-demo) user accounts.
+ * - Preserves any unrelated roles already assigned to the demo account.
+ */
+export const ensureHackathonDemoAdmin = async () => {
+  if (!env.DEMO_ADMIN_ENABLED) {
+    return { skipped: true, reason: 'DEMO_ADMIN_ENABLED is not true', email: env.DEMO_ADMIN_EMAIL };
+  }
+  const email = env.DEMO_ADMIN_EMAIL;
+  const password = env.DEMO_ADMIN_PASSWORD;
+  if (!email || !password || password.length < 10) {
+    return {
+      skipped: true,
+      reason: 'DEMO_ADMIN_PASSWORD must be configured (min 10 chars) in backend environment variables.',
+      email,
+    };
+  }
+
+  const existing = await User.findOne({ email });
+  if (existing) {
+    if (!existing.isDemo && existing.accountType !== 'hackathon_demo') {
+      return {
+        skipped: true,
+        reason: `Refused to modify real non-demo account ${email}.`,
+        email,
+      };
+    }
+    const prevRoles = existing.getNormalizedRoles();
+    // Ensure 'admin' is present without overwriting unrelated roles; NEVER grant super_admin
+    const nextRoles = normalizeRoles([...prevRoles, 'admin'], existing.role).filter(
+      (r) => r !== 'super_admin'
+    );
+    existing.roles = nextRoles;
+    existing.role = pickPrimaryRole(nextRoles);
+    existing.accountType = 'hackathon_demo';
+    existing.isDemo = true;
+    existing.isActive = true;
+    await existing.save();
+    return { updated: true, skipped: false, email: existing.email, roles: nextRoles };
+  }
+
+  const passwordHash = await bcrypt.hash(password, 12);
+  const created = await User.create({
+    name: 'Hackathon Demo Administrator',
+    email,
+    passwordHash,
+    role: 'admin',
+    roles: ['admin'],
+    accountType: 'hackathon_demo',
+    isDemo: true,
+    isActive: true,
+    location: { city: 'Simulated Command Center' },
+    roleHistory: [
+      {
+        action: 'granted',
+        previousRoles: [],
+        newRoles: ['admin'],
+        changedByName: 'Demo Seeder',
+        reason: 'Hackathon demonstration administrator provisioned via DEMO_ADMIN_* env vars',
+      },
+    ],
+  });
+
+  return { created: true, skipped: false, email: created.email, roles: created.getNormalizedRoles() };
+};
+
 export const seedDemoData = async ({ reset = false } = {}) => {
   if (reset) {
     await Promise.all([
@@ -87,6 +158,9 @@ export const seedDemoData = async ({ reset = false } = {}) => {
   const volunteer1 = userMap['volunteer.demo@civicshield.local'];
   const volunteer2 = userMap['volunteer2.demo@civicshield.local'];
   const admin = userMap['admin.demo@civicshield.local'];
+
+  // Provision dedicated hackathon_demo administrator account if DEMO_ADMIN_ENABLED=true
+  const demoAdminResult = await ensureHackathonDemoAdmin();
 
   // Helper for idempotent incident insertion by reportId
   const ensureIncident = async (docData) => {
@@ -577,5 +651,6 @@ export const seedDemoData = async ({ reset = false } = {}) => {
       accounts: DEMO_ACCOUNTS.length,
     },
     accounts: DEMO_ACCOUNTS.map(({ email, password, role, name }) => ({ email, password, role, name })),
+    hackathonDemoAdmin: demoAdminResult,
   };
 };

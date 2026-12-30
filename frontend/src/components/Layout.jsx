@@ -301,6 +301,12 @@ export const Layout = ({ title, subtitle, actions, children }) => {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+              {(user?.accountType === 'hackathon_demo' || user?.isDemo) && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                  <FlaskConical className="w-3 h-3" />
+                  Demo Account
+                </span>
+              )}
               {roleKey === 'admin' && (
                 <>
                   <Link
