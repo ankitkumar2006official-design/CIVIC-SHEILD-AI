@@ -29,3 +29,7 @@ services:
         value: admin.demo@civicshield.ai
       - key: DEMO_ADMIN_PASSWORD
         sync: false
+      - key: ADMIN_BOOTSTRAP_EMAIL
+        value: ankitkumar2006official@gmail.com
+      - key: ADMIN_BOOTSTRAP_PASSWORD
+        sync: false

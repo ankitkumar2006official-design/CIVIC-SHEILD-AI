@@ -22,6 +22,12 @@ export const registerSchema = z.object({
   skills: z.array(z.string().trim().max(60)).max(15).optional().default([]),
 });
 
+export const adminBootstrapSchema = z.object({
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
+  email: z.string().trim().email('Enter a valid email address').toLowerCase(),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+});
+
 export const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid email address').toLowerCase(),
   password: z.string().min(1, 'Password is required'),

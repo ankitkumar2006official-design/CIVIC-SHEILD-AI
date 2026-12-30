@@ -22,7 +22,7 @@ import { useToast } from '../context/ToastContext';
 import { useLanguage } from '../context/LanguageContext';
 import { SUPPORTED_LANGUAGES } from '../i18n/translations';
 import { getRoleHome } from '../components/ProtectedRoute';
-import { getErrorMessage } from '../lib/api';
+import { getErrorMessage, api } from '../lib/api';
 
 const ROLE_CARDS = [
   {
@@ -77,7 +77,7 @@ export const RegisterPage = () => {
   const [searchParams] = useSearchParams();
 
   const paramRole = searchParams.get('role');
-  const initialRole = ['citizen', 'volunteer'].includes(paramRole) ? paramRole : null;
+  const initialRole = ['admin', 'citizen', 'volunteer'].includes(paramRole) ? paramRole : null;
 
   const [selectedRole, setSelectedRole] = useState(initialRole);
   const [form, setForm] = useState({
@@ -98,14 +98,38 @@ export const RegisterPage = () => {
   const activeCard = ROLE_CARDS.find((c) => c.id === selectedRole) || null;
 
   const selectRole = (roleId) => {
-    if (roleId === 'admin') {
-      navigate('/admin/login');
-      return;
-    }
     setSelectedRole(roleId);
     setError('');
     setSuccessMsg('');
     setShowPassword(false);
+  };
+
+  const handleAdminBootstrap = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+    setLoading(true);
+    try {
+      const { data } = await api.post('/auth/register-admin-bootstrap', {
+        name: form.name.trim(),
+        email: form.email.trim(),
+        password: form.password,
+      });
+      localStorage.setItem('civicshield_token', data.token);
+      localStorage.setItem('civicshield_user', JSON.stringify(data.user));
+      setSuccessMsg(data.message);
+      toast.success('Authorized Administrator account activated!');
+      window.location.href = '/admin';
+    } catch (err) {
+      setError(
+        getErrorMessage(
+          err,
+          'Administrator bootstrap registration failed. Check authorized email and bootstrap password.'
+        )
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -291,30 +315,102 @@ export const RegisterPage = () => {
 
                 <div
                   role="status"
-                  className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-2"
+                  className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 space-y-1"
                 >
                   <p className="font-bold flex items-center gap-1.5">
-                    <Lock className="w-4 h-4 text-amber-700 shrink-0" />
-                    Administrator accounts are created by authorized system administrators.
+                    <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    Restricted one-time bootstrap registration
                   </p>
-                  <p className="leading-relaxed text-amber-800">
-                    {isHi
-                      ? 'सुरक्षा के लिए सार्वजनिक प्रशासक साइन-अप और इनविटेशन कोड एंडपॉइंट इस बैकएंड पर सक्षम नहीं हैं। कोई भी उपयोगकर्ता स्वयं को एडमिन या सुपर एडमिन भूमिका नहीं दे सकता।'
-                      : 'Public administrator signup and self-service invitation-code endpoints are not enabled on this backend. Users cannot assign themselves admin or super_admin privileges.'}
+                  <p className="text-[11px] text-amber-800 leading-relaxed">
+                    Permits only the single project-owner email configured on the backend using{' '}
+                    <code className="rounded bg-amber-100 px-1">ADMIN_BOOTSTRAP_PASSWORD</code>.
+                    Auto-disables permanently once activated.
                   </p>
                 </div>
 
-                <div className="space-y-2.5">
-                  <Link to="/admin/login" className="block">
-                    <Button variant="primary" size="lg" className="w-full">
-                      {isHi ? 'प्रशासक साइन इन पर जाएँ' : 'Go to Administrator Sign In'}
-                      <ArrowRight className="w-4 h-4" />
-                    </Button>
+                {error && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-800 flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                {successMsg && (
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                    <span>{successMsg}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleAdminBootstrap} className="space-y-3.5">
+                  <div>
+                    <label htmlFor="adm-reg-name" className="block text-xs font-semibold text-[#0F172A] mb-1">
+                      Full name
+                    </label>
+                    <input
+                      id="adm-reg-name"
+                      required
+                      minLength={2}
+                      value={form.name}
+                      onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                      placeholder="Primary Administrator"
+                      className="w-full rounded-lg border border-slate-300 bg-white text-[#0F172A] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#22D3C5]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="adm-reg-email" className="block text-xs font-semibold text-[#0F172A] mb-1">
+                      Authorized email address
+                    </label>
+                    <input
+                      id="adm-reg-email"
+                      type="email"
+                      required
+                      value={form.email}
+                      onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                      placeholder="authorized-owner@example.com"
+                      className="w-full rounded-lg border border-slate-300 bg-white text-[#0F172A] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#22D3C5]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="adm-reg-password" className="block text-xs font-semibold text-[#0F172A] mb-1">
+                      Bootstrap password
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="adm-reg-password"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={form.password}
+                        onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+                        placeholder="Matches ADMIN_BOOTSTRAP_PASSWORD"
+                        className="w-full rounded-lg border border-slate-300 bg-white text-[#0F172A] pl-3 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#22D3C5]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-2.5 text-slate-500 hover:text-slate-900"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <Button type="submit" variant="primary" size="lg" loading={loading} className="w-full">
+                    <ShieldCheck className="w-4 h-4" />
+                    Register Authorized Administrator
+                  </Button>
+                </form>
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                  <Link to="/admin/login" className="font-semibold text-teal-700 hover:underline">
+                    Already registered? Admin Login →
                   </Link>
-                  <Link to="/login" className="block">
-                    <Button variant="white" size="md" className="w-full">
-                      {isHi ? 'लॉग इन पर वापस जाएँ' : 'Back to Login'}
-                    </Button>
+                  <Link to="/login" className="text-slate-500 hover:text-slate-900">
+                    Back to Login
                   </Link>
                 </div>
               </div>

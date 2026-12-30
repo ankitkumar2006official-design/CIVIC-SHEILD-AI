@@ -31,6 +31,8 @@ export const env = {
   DEMO_ADMIN_ENABLED: process.env.DEMO_ADMIN_ENABLED === 'true',
   DEMO_ADMIN_EMAIL: (process.env.DEMO_ADMIN_EMAIL || 'admin.demo@civicshield.ai').trim().toLowerCase(),
   DEMO_ADMIN_PASSWORD: process.env.DEMO_ADMIN_PASSWORD || '',
+  ADMIN_BOOTSTRAP_EMAIL: (process.env.ADMIN_BOOTSTRAP_EMAIL || 'ankitkumar2006official@gmail.com').trim().toLowerCase(),
+  ADMIN_BOOTSTRAP_PASSWORD: process.env.ADMIN_BOOTSTRAP_PASSWORD || '',
 };
 
 export const validateRequiredEnv = () => {

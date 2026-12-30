@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { env } from '../config/env.js';
-import { User } from '../models/User.js';
+import { User, normalizeRoles, pickPrimaryRole } from '../models/User.js';
+import { recordAuditLog } from '../services/auditService.js';
 import {
   signToken,
   getUserRoles,
@@ -70,6 +72,152 @@ export const register = async (req, res, next) => {
       activeRole: assignedRole,
       roles: user.getNormalizedRoles(),
       user: user.toSafeJSON(assignedRole),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getAdminBootstrapStatus = async (_req, res, next) => {
+  try {
+    if (!env.ADMIN_BOOTSTRAP_PASSWORD || env.ADMIN_BOOTSTRAP_PASSWORD.length < 8) {
+      return res.json({ success: true, enabled: false, reason: 'not_configured' });
+    }
+    const existingAdmin = await User.findOne({
+      email: env.ADMIN_BOOTSTRAP_EMAIL,
+      $or: [{ role: 'admin' }, { roles: 'admin' }],
+    }).select('_id');
+
+    return res.json({
+      success: true,
+      enabled: !existingAdmin,
+      reason: existingAdmin ? 'already_completed' : 'available',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const timingSafeEqualText = (a, b) => {
+  const hashA = crypto.createHash('sha256').update(String(a || '')).digest();
+  const hashB = crypto.createHash('sha256').update(String(b || '')).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+};
+
+/**
+ * One-time restricted Administrator bootstrap registration.
+ * - Requires ADMIN_BOOTSTRAP_PASSWORD configured in backend env (min 8 chars).
+ * - Permits ONLY the exact email configured in ADMIN_BOOTSTRAP_EMAIL.
+ * - Verifies submitted password against ADMIN_BOOTSTRAP_PASSWORD using constant-time comparison.
+ * - Auto-disables permanently once the authorized admin account holds 'admin'.
+ * - Grants ['citizen', 'volunteer', 'admin'] (NEVER super_admin).
+ * - Preserves existing account & passwordHash if email already exists as citizen/volunteer.
+ */
+export const registerAdminBootstrap = async (req, res, next) => {
+  try {
+    const { name, email, password } = req.body;
+
+    if (!env.ADMIN_BOOTSTRAP_PASSWORD || env.ADMIN_BOOTSTRAP_PASSWORD.length < 8) {
+      return res.status(403).json({
+        success: false,
+        message: 'Restricted administrator registration is not enabled in this environment.',
+      });
+    }
+
+    const authorizedEmail = env.ADMIN_BOOTSTRAP_EMAIL;
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (normalizedEmail !== authorizedEmail) {
+      return res.status(403).json({
+        success: false,
+        message: 'This email address is not authorized for administrator registration.',
+      });
+    }
+
+    // Check if already bootstrapped (auto-disable once admin exists)
+    const existing = await User.findOne({ email: normalizedEmail }).select('+passwordHash');
+    if (existing && existing.getNormalizedRoles().includes('admin')) {
+      return res.status(409).json({
+        success: false,
+        message:
+          'Administrator bootstrap registration is already completed and automatically disabled. Please sign in through Administrator Login.',
+      });
+    }
+
+    // Constant-time password validation against ADMIN_BOOTSTRAP_PASSWORD
+    if (!timingSafeEqualText(password, env.ADMIN_BOOTSTRAP_PASSWORD)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Invalid bootstrap password for administrator registration.',
+      });
+    }
+
+    const targetRoles = ['citizen', 'volunteer', 'admin'];
+    let user;
+    let actionLabel;
+
+    if (existing) {
+      const previousRoles = existing.getNormalizedRoles();
+      const mergedRoles = normalizeRoles([...previousRoles, ...targetRoles], existing.role).filter(
+        (r) => r !== 'super_admin'
+      );
+      existing.roles = mergedRoles;
+      existing.role = pickPrimaryRole(mergedRoles);
+      existing.isActive = true;
+      existing.roleHistory.push({
+        action: 'granted',
+        previousRoles,
+        newRoles: mergedRoles,
+        changedByName: 'Restricted Bootstrap Registration',
+        reason: 'Authorized hackathon administrator multi-role bootstrap',
+      });
+      await existing.save();
+      user = existing;
+      actionLabel = 'ADMIN_BOOTSTRAP_UPGRADED';
+    } else {
+      const passwordHash = await bcrypt.hash(password, 12);
+      user = await User.create({
+        name,
+        email: normalizedEmail,
+        passwordHash,
+        role: 'admin',
+        roles: targetRoles,
+        availability: 'available',
+        isActive: true,
+        roleHistory: [
+          {
+            action: 'granted',
+            previousRoles: [],
+            newRoles: targetRoles,
+            changedByName: 'Restricted Bootstrap Registration',
+            reason: 'Initial authorized hackathon administrator account creation',
+          },
+        ],
+      });
+      actionLabel = 'ADMIN_BOOTSTRAP_CREATED';
+    }
+
+    await recordAuditLog({
+      admin: user,
+      action: actionLabel,
+      details: {
+        email: user.email,
+        roles: user.getNormalizedRoles(),
+        note: 'Bootstrap registration automatically disabled after completion.',
+      },
+      isDemo: false,
+    });
+
+    const token = signToken(user, 'admin');
+
+    res.status(existing ? 200 : 201).json({
+      success: true,
+      message: existing
+        ? 'Existing account upgraded with authorized Administrator, Volunteer, and Citizen roles. Bootstrap registration is now disabled.'
+        : 'Authorized Administrator account created with Citizen, Volunteer, and Admin roles. Bootstrap registration is now disabled.',
+      token,
+      activeRole: 'admin',
+      roles: user.getNormalizedRoles(),
+      user: user.toSafeJSON('admin'),
     });
   } catch (err) {
     next(err);

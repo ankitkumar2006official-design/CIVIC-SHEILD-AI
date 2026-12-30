@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import {
   register,
+  getAdminBootstrapStatus,
+  registerAdminBootstrap,
   login,
   switchActiveRole,
   getMe,
@@ -15,6 +17,7 @@ import { uploadProfileAvatar } from '../middleware/upload.js';
 import { validate } from '../middleware/validate.js';
 import {
   registerSchema,
+  adminBootstrapSchema,
   loginSchema,
   switchRoleSchema,
   updateProfileSchema,
@@ -25,6 +28,8 @@ import {
 const router = Router();
 
 router.post('/register', validate(registerSchema), register);
+router.get('/admin-bootstrap-status', getAdminBootstrapStatus);
+router.post('/register-admin-bootstrap', validate(adminBootstrapSchema), registerAdminBootstrap);
 router.post('/login', validate(loginSchema), login);
 router.post('/switch-role', protect, validate(switchRoleSchema), switchActiveRole);
 router.get('/me', protect, getMe);
