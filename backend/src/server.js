@@ -3,6 +3,7 @@ import app from './app.js';
 import { env, validateRequiredEnv } from './config/env.js';
 import { connectDB } from './config/db.js';
 import { initSocket } from './socket/index.js';
+import { ensureHackathonDemoAdmin } from './services/demoSeedService.js';
 
 const startServer = async () => {
   const warnings = validateRequiredEnv();
@@ -12,6 +13,22 @@ const startServer = async () => {
 
   try {
     await connectDB();
+    if (env.DEMO_ADMIN_ENABLED) {
+      try {
+        const demoRes = await ensureHackathonDemoAdmin();
+        console.log(
+          `[Demo Admin] ${
+            demoRes.skipped
+              ? `Skipped (${demoRes.reason})`
+              : demoRes.created
+              ? `Created ${demoRes.email} (hackathon_demo)`
+              : `Verified ${demoRes.email} (hackathon_demo)`
+          }`
+        );
+      } catch (demoErr) {
+        console.warn(`[Demo Admin] Startup provisioning skipped: ${demoErr.message}`);
+      }
+    }
   } catch (err) {
     console.error(`[DB ERROR] ${err.message}`);
     console.error(

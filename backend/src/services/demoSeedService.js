@@ -70,7 +70,7 @@ export const ensureHackathonDemoAdmin = async () => {
     };
   }
 
-  const existing = await User.findOne({ email });
+  const existing = await User.findOne({ email }).select('+passwordHash');
   if (existing) {
     if (!existing.isDemo && existing.accountType !== 'hackathon_demo') {
       return {
@@ -89,8 +89,12 @@ export const ensureHackathonDemoAdmin = async () => {
     existing.accountType = 'hackathon_demo';
     existing.isDemo = true;
     existing.isActive = true;
+    const matchesPassword = await bcrypt.compare(password, existing.passwordHash || '').catch(() => false);
+    if (!matchesPassword) {
+      existing.passwordHash = await bcrypt.hash(password, 12);
+    }
     await existing.save();
-    return { updated: true, skipped: false, email: existing.email, roles: nextRoles };
+    return { updated: true, skipped: false, email: existing.email, roles: nextRoles, passwordSynced: !matchesPassword };
   }
 
   const passwordHash = await bcrypt.hash(password, 12);
